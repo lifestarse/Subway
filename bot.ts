@@ -240,7 +240,7 @@ Il2Cpp.perform(() => {
     let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
     let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
-    let fastDiveLog = -9999, flyLcDist = 40, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
+    let fjDiffN = 0, flyLcRoof = 40; let fastDiveLog = -9999, flyLcDist = 100, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
@@ -292,8 +292,8 @@ Il2Cpp.perform(() => {
                 // (it was a vote by lane over the next 520: it turned at once, away from the coins right ahead, late for a line that had
                 // already begun, and coins between two lanes belonged to no path at all)
                 const cnt = [0, 0, 0];
-                const D = flyLcDist, x0 = px, xt = tgt * 20, a0 = Math.abs(xt - x0) / 20 * D;   // a change already under way ends a0 ahead
-                if (flyLcAt >= 0 && Math.abs(px - xt) < 1) { const m = pz - flyLcZ; if (m > 15 && m < 120) { flyLcDist = 0.7 * flyLcDist + 0.3 * m; send({ kind: "flylc", f: frame, dist: r1(m), use: r1(flyLcDist) }); } flyLcAt = -1; }
+                const D = state === "Flying" ? flyLcDist : flyLcRoof, x0 = px, xt = tgt * 20, a0 = Math.abs(xt - x0) / 20 * D;   // a change already under way ends a0 ahead
+                if (flyLcAt >= 0 && Math.abs(px - xt) < 1) { const m = pz - flyLcZ; if (m > 15 && m < 160) { if (state === "Flying") flyLcDist = 0.7 * flyLcDist + 0.3 * m; else flyLcRoof = 0.7 * flyLcRoof + 0.3 * m; send({ kind: "flylc", f: frame, st: state, dist: r1(m), use: r1(state === "Flying" ? flyLcDist : flyLcRoof) }); } flyLcAt = -1; }
                 const fc: number[] = []; for (const c of coinZ) { const dz = c.z - pz; if (dz > 4 && dz < 420 && Math.abs(c.y - py) < 30) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
                 const xAt = (dz: number, d1: number, l1: number, d2: number, l2: number) => {
                     if (dz < a0) return x0 + (xt - x0) * (dz / Math.max(1, a0));
@@ -397,7 +397,11 @@ Il2Cpp.perform(() => {
             // just walked off an edge: the game still accepts a jump for 0.15 s
             // (the game's own IsInForgivingJumpTimebox is also true at the top of a normal jump, so it is tracked here:
             // grounded -> Falling without a jump of ours, at most 6 frames ago)
-            const fjLeft = !grounded && state === "Falling" && frame - offEdgeAt < 7 ? Math.ceil((7 - (frame - offEdgeAt)) / 3) : 0;
+            // the game's own forgiving window: ungrounded time (motor+0xd4) under 0.15 s and no jump made yet (JumpCount, +0xec). Our own
+            // "was grounded last tick" missed a touchdown between two ticks (dive ended on a roof edge, walked off, no jump offered: died)
+            let fjLeft = !grounded && state === "Falling" && frame - offEdgeAt < 7 ? Math.ceil((7 - (frame - offEdgeAt)) / 3) : 0;
+            try { const mh = motor.handle as NativePointer, ut = mh.add(0xd4).readFloat(), jc = mh.add(0xec).readS32();
+                if (!grounded && state === "Falling" && ut >= 0 && ut < 50 && jc >= 0 && jc < 5) { const g = jc === 0 && ut * 60 < 7 ? Math.ceil((7 - ut * 60) / 3) : 0; if (g !== fjLeft && fjDiffN++ < 80) send({ kind: "fjdiff", f: frame, ut: Math.round(ut * 1000) / 1000, jc, ours: fjLeft, game: g }); fjLeft = g; } } catch (e) { }
             const fj = fjLeft > 0;
             // super sneakers last 10 s (measured 584..601 frames): what is left of them, in planner steps, with half a second kept back
             stF[18] = sneakers ? Math.max(1, Math.floor((570 - (frame - sneakOnAt)) / 3)) : 0; stF[19] = Math.sqrt(2 * grav * 20);
