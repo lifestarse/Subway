@@ -240,7 +240,7 @@ Il2Cpp.perform(() => {
     let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
     let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
-    let fastDiveLog = -9999; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
+    let fastDiveLog = -9999, flyLcDist = 40, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
@@ -288,16 +288,34 @@ Il2Cpp.perform(() => {
                 prevGrounded = false; lastTickF = -9; lastPyPlan = py;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
                 if (coinTick++ % 4 === 0) senseCoins(pz, 700);
+                // the path that passes through the most coins, by their real x: stay, or one lane change after some distance, then maybe one more.
+                // (it was a vote by lane over the next 520: it turned at once, away from the coins right ahead, late for a line that had
+                // already begun, and coins between two lanes belonged to no path at all)
                 const cnt = [0, 0, 0];
-                for (const c of coinZ) { const dz = c.z - pz; if (dz > 15 && dz < 520 && Math.abs(c.y - py) < 30) cnt[c.l & 7] += c.l >= 8 ? 30 : dz < 260 ? 1 : 0.5; }
-                const curL = tgt + 1; let bestL = curL;
-                for (let k = 0; k < 3; k++) if (cnt[k] > cnt[bestL] + 0.01) bestL = k;
-                flyInfo = "coins " + cnt.map(r1).join("/");
+                const D = flyLcDist, x0 = px, xt = tgt * 20, a0 = Math.abs(xt - x0) / 20 * D;   // a change already under way ends a0 ahead
+                if (flyLcAt >= 0 && Math.abs(px - xt) < 1) { const m = pz - flyLcZ; if (m > 15 && m < 120) { flyLcDist = 0.7 * flyLcDist + 0.3 * m; send({ kind: "flylc", f: frame, dist: r1(m), use: r1(flyLcDist) }); } flyLcAt = -1; }
+                const fc: number[] = []; for (const c of coinZ) { const dz = c.z - pz; if (dz > 4 && dz < 420 && Math.abs(c.y - py) < 30) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
+                const xAt = (dz: number, d1: number, l1: number, d2: number, l2: number) => {
+                    if (dz < a0) return x0 + (xt - x0) * (dz / Math.max(1, a0));
+                    if (dz < d1) return xt;
+                    if (dz < d1 + D) return xt + (l1 * 20 - xt) * ((dz - d1) / D);
+                    if (dz < d2) return l1 * 20;
+                    if (dz < d2 + D) return l1 * 20 + (l2 - l1) * 20 * ((dz - d2) / D);
+                    return l2 * 20; };
+                const sc = (d1: number, l1: number, d2: number, l2: number) => { let s = 0; for (let j = 0; j < fc.length; j += 3) if (Math.abs(fc[j + 1] - xAt(fc[j], d1, l1, d2, l2)) < 6) s += fc[j + 2]; return s; };
+                let best = sc(1e9, tgt, 1e9, tgt), bD = 1e9, bL = tgt; const stay = best;
+                if (fc.length) for (let d1 = a0; d1 < 240; d1 += 5) for (const dl of [-1, 1]) { const l1 = tgt + dl; if (l1 < -1 || l1 > 1) continue;
+                    let s = sc(d1, l1, 1e9, l1);
+                    for (let d2 = d1 + D; d2 < 360; d2 += 30) for (const dl2 of [-1, 1]) { const l2 = l1 + dl2; if (l2 < -1 || l2 > 1) continue; const s2 = sc(d1, l1, d2, l2) - 0.2; if (s2 > s) s = s2; }
+                    s -= 0.3 + d1 * 0.0005;   // a move has to pay for itself; of equal ones the earlier
+                    if (s > best + 0.01) { best = s; bD = d1; bL = l1; } }
+                flyInfo = "coins " + cnt.map(r1).join("/") + " stay" + r1(stay) + " best" + r1(best) + (bD < 1e8 ? " " + (bL > tgt ? "R" : "L") + "@" + Math.round(bD) : "");
                 // steering only in level flight / on the high roof: a lane change begun while dropping out of a flight was still under way when planning resumed
-                if ((state === "Flying" || state === "Running") && bestL !== curL && cnt[bestL] >= cnt[curL] + 1.5 && Math.abs(px - tgt * 20) < 2 && frame - lastAct >= 15) {
-                    const dirA = bestL > curL ? "R" : "L";
+                const stepZ = Math.max(1, Math.min(12, pz - lastPz));
+                if ((state === "Flying" || state === "Running") && bD <= stepZ * 1.5 && Math.abs(px - tgt * 20) < 2 && frame - lastAct >= 4) {
+                    const dirA = bL > tgt ? "R" : "L";
                     this.method("OnInputAction").invoke(ACT[dirA]); lastAct = frame; lastLane = frame; lastDirA = dirA === "L" ? 1 : 2;
-                    tgt = bestL - 1; flyHold = frame + 24;   // the lane we are heading for, as in the planned branch (it was left at the old lane: the planner then saw a lane change the other way)
+                    tgt = bL; flyHold = frame + 24; flyLcAt = frame; flyLcZ = pz;   // the lane we are heading for, as in the planned branch (it was left at the old lane: the planner then saw a lane change the other way)
                     send({ kind: "act", f: frame, a: dirA, why: "fly", s: flyInfo });
                 }
                 if (frame % 30 === 0) send({ kind: "tick", f: frame, z: r1(pz), y: r1(py), v: 0, ms: 0, msMax: 0, part: "fly", s: "lane" + tgt + " y" + r1(py) + " " + state + " " + flyInfo });
