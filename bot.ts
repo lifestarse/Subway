@@ -281,7 +281,9 @@ Il2Cpp.perform(() => {
             // jetpack / flight: the motor holds the height and the game handles the run, nothing to plan. Keep the tick
             // heartbeat (play.py taps the screen after 7 s without one; flights last longer).
             // the same goes for a run on the station / tunnel roof (y 92, where the pogo stick drops us): the planner knows no floor there
-            if (state === "Flying" || py > 70) {
+            // falling back down from a pogo stick is planned like any other fall: the landing lane has to be chosen up there
+            // (steering started at y 70, the fall was too fast by then: landed in a lane closed in by trains, died)
+            if (state === "Flying" || (py > 70 && state !== "Falling")) {
                 prevAlive = 200; prevPy = py; prevT = Date.now(); if (frame > flyHold) tgt = Math.max(-1, Math.min(1, Math.round(px / 20)));
                 prevGrounded = false; lastTickF = -9; lastPyPlan = py;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
