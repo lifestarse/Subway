@@ -151,7 +151,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 int d = a == 1 ? -1 : 1, nl = t.lane + d;
                 if (t.lc != 0 || nl < 0 || nl > 2) continue;
                 if (!(ahead[i] > 0 || nr > 0 || coinA[i])) continue;
-                t.lane = (signed char)nl; t.lc = (signed char)nL; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
+                t.lane = (signed char)nl; t.lc = (signed char)nL; t.ldir = (signed char)d; if (!t.air && t.roll > 0) t.roll = (signed char)-(t.roll + 3);   /* a lane change ends the roll, and a new one cannot start until the first one's clip has run out */
             } else if (a == 3) {
                 float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
