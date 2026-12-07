@@ -26,7 +26,7 @@ static void cp(S *d, const S *s) { *d = *s; }
 
 /* bx: nb * 8 floats  x0 x1 y0 y1 z0 z1 w flag   (z relative to the runner, w = own speed of the box towards us, flag 1 = ramp part)
    rp: nr * 4 floats  lane r0 r1 unused          (ramp: surface rises from the ground at r0 to roof height at r1)
-   cn: nc * 3 floats  lane y z
+   cn: nc * 4 floats  lane y z x   (lane + 8: power-up, + 16: token)
    st: lane lc ldir y vy air dive roll speed grav v0 canAct dt diveV forgivingJumpSteps
    out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs */
 int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work) {
@@ -49,7 +49,8 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     unsigned char *endA = lowA + STEPS * 3;                      /* roof under this lane ends within the next steps */
     unsigned char *coinA = endA + STEPS * 3;
     float *rh = (float *)(coinA + STEPS + 8 - ((STEPS) & 7)), *rw = rh + STEPS * 3;
-    float *pf = rw + STEPS * 3;                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
+    float *pf = rw + STEPS * 3;
+    float *cY = pf + STEPS * 3, *cX = cY + STEPS * 3;            /* mean height and sideways position of the coins in a (step, lane) cell; cLo = their number */                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
     float v = st[8], g = st[9], v0 = st[10], dt = st[12], diveV = st[13];
     int canAct = st[11] > 0.5f; int sinceLane = (int)st[16], lastDir = (int)st[17];
     int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS;
@@ -57,7 +58,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     if (hdr[1] != 0x5AB07) { for (i = 0; i < HS; i++) hgen[i] = 0; hdr[0] = 0; hdr[1] = 0x5AB07; }
     G = hdr[0];
     for (i = 0; i < STEPS; i++) { lcnt[i] = 0; }
-    for (i = 0; i < STEPS * 3; i++) { cLo[i] = 0; cHi[i] = 0; }
+    for (i = 0; i < STEPS * 3; i++) { cLo[i] = 0; cHi[i] = 0; cY[i] = 0; cX[i] = 0; }
     for (b = 0; b < nb; b++) {
         const float *q = bx + b * 8;
         float ab = (v + q[6]) * dt; int ilo, ihi;
@@ -72,12 +73,15 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     }
     { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += lcnt[i]; if (i + 17 < STEPS) acc -= lcnt[i + 17]; ahead[i] = (short)acc; } }
     for (k = 0; k < nc; k++) {
-        const float *q = cn + k * 3; int l = (int)q[0]; int si = (int)(q[2] / vd);
+        const float *q = cn + k * 4; int l = (int)q[0]; int si = (int)(q[2] / vd);
         /* lane + 8: a power-up or token, worth far more than a coin and matched by its real height */
         if (l >= 8) { if (npw < 8 && q[2] >= 0 && si < STEPS && (l & 7) <= 2) { pwS[npw] = si; pwL[npw] = l & 7; pwY[npw] = q[1]; pwW[npw] = l >= 16 ? 8.0f : 30.0f; npw++; } continue; }
         if (q[2] < 0 || si >= STEPS || l < 0 || l > 2) continue;
-        if (q[1] < 18) { if (cLo[si * 3 + l] < 250) cLo[si * 3 + l]++; } else { if (cHi[si * 3 + l] < 250) cHi[si * 3 + l]++; }
+        /* coins keep their real place: lines that cross from lane to lane and arcs that follow a jump are only
+           collected where the runner really is (two bins "low/high per lane" missed both kinds) */
+        if (cLo[si * 3 + l] < 250) { cLo[si * 3 + l]++; cY[si * 3 + l] += q[1]; cX[si * 3 + l] += q[3]; }
     }
+    for (i = 0; i < STEPS * 3; i++) if (cLo[i] > 1) { cY[i] /= cLo[i]; cX[i] /= cLo[i]; }
     for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) {
         float lx = (k - 1) * 20.0f, sv = 0, pv = 0, te = (float)(i + 1); int kk; unsigned char hb = 0;
         for (kk = 0; kk < lcnt[i]; kk++) {
@@ -100,6 +104,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             for (j = i; j < i + 8 && j < STEPS; j++) o |= hasB[j * 3 + k];
             for (j = i + 3; j < i + 14 && j < STEPS; j++) { if (hasB[j * 3 + k] & 1) o |= 4; if (hasB[j * 3 + k] & 16) o |= 32; }
             for (j = i + 1; j < i + 7 && j < STEPS; j++) if (sup[j * 3 + k] < 20) e = 1;
+            for (j = i + 1; j < i + 12 && j < STEPS; j++) if (cLo[j * 3 + k] && cY[j * 3 + k] > 13 && cY[j * 3 + k] < 30) o |= 64;   /* coins on a jump arc: worth a jump with nothing to jump over */
             lowA[i * 3 + k] = o; endA[i * 3 + k] = e;
         }
         (void)cacc;
@@ -137,7 +142,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 t.lane = (signed char)nl; t.lc = 5; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
             } else if (a == 3) {
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
-                if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & 1) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
+                if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
                 if (t.y > 20 && t.lc > 0 && t.lc <= 4 && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
                 t.air = 1; t.vy = v0; t.roll = 0; t.dive = 0; t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
@@ -229,7 +234,8 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             if (sHit) { t.score -= 6.0f; if (t.sh < 250) t.sh++; }
             t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? 0.6f : 0.0f);
             for (kk = 0; kk < npw; kk++) if ((pwS[kk] == i || pwS[kk] + 1 == i) && pwL[kk] == sl && t.y + 7.0f - pwY[kk] < 12.0f && pwY[kk] - t.y - 7.0f < 12.0f) t.score += pwW[kk];
-            if (t.y < 10) t.score += 0.15f * cLo[i * 3 + sl]; else if (t.y >= 20 && t.y < 45) t.score += 0.15f * cHi[i * 3 + sl];
+            { float ya = (yPrev < t.y ? yPrev : t.y) - 3.0f, yb2 = (yPrev > t.y ? yPrev : t.y) + 12.0f;   /* body 9 tall plus the coin's own size */
+              for (kk = 0; kk < 3; kk++) { int ci = i * 3 + kk; if (cLo[ci] && cX[ci] > xmin - 4 && cX[ci] < xmax + 4 && cY[ci] > ya && cY[ci] < yb2) t.score += 0.15f * cLo[ci]; } }
             /* after a roll the character stands for a moment before the next one can start: a second roll chained onto
                the first left it upright for a frame under a bar (died twice). Negative = steps of that pause left. */
             if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -2; } else if (t.roll < 0) t.roll++;

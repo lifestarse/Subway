@@ -58,8 +58,8 @@ Il2Cpp.perform(() => {
     } catch (e) { cm = new CModule(PLANNER_C); planFn = new NativeFunction(cm.plan, "int", SIG); how = "tcc (" + ("" + e).slice(0, 60) + "), selftest " + selfTest(planFn); }
     (globalThis as any).__plannerModule = cm;   // must stay referenced: a collected CModule unmaps its code
     const MAXB = 700, MAXC = 500, MAXR = 24;
-    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 12), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work;
-    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 3), stF = new Float32Array(20);
+    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work;
+    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(20);
     send({ kind: "planner", how });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
@@ -165,10 +165,10 @@ Il2Cpp.perform(() => {
         tSense = Date.now() - now;
     }
     const coinCache: { [k: string]: { x: number, y: number, z: number, w: number, n?: string, f?: number } } = {};
-    let staleN = 0;
+    let staleN = 0, cposN = 0, cposBad = 0, offLaneN = 0;
     let pwTrack: { [k: string]: { n: string, l: number, y: number, z: number } } = {};
     const seenNm: any = {}; let probeTick = 0, c0Since = 0;
-    let coinZ: { l: number, y: number, z: number }[] = [];
+    let coinZ: { l: number, y: number, z: number, x: number }[] = [];
     function senseCoins(pz: number, range: number) {
         const n = overlap(pz, 0, range, 1 << 22);
         coinZ = [];
@@ -182,12 +182,24 @@ Il2Cpp.perform(() => {
             if (!e || e.z < pz - 5 || stale || frame - (e.f || 0) > 120) {
                 const ce: any = (c.method("get_bounds").invoke() as any).field("m_Center").value;
                 const ent = entOf(c);
-                e = coinCache[key] = { f: frame, x: ce.field("x").value as number, y: ce.field("y").value as number, z: ce.field("z").value as number, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: ent.n.split("/")[1] };
+                // the bounds of a coin fresh from the pool are often not set yet (seen: x 0 y 0, x -1001233, 7e28): then the
+                // transform is asked, and a coin whose place is still unknown is left for the next look instead of being remembered wrong
+                let cx = ce.field("x").value as number, cy = ce.field("y").value as number, cz = ce.field("z").value as number;
+                const okPos = (x: number, y: number, z: number) => z > pz - 6 && z < pz + range + 10 && Math.abs(x) < 33 && y > 2 && y < 202;
+                if (!okPos(cx, cy, cz) || cposN < 25) {
+                    const tp: any = (c.method("get_transform").invoke() as Il2Cpp.Object).method("get_position").invoke();
+                    const tx = tp.field("x").value as number, ty = tp.field("y").value as number, tz = tp.field("z").value as number;
+                    const bad = !okPos(cx, cy, cz);
+                    if (cposN++ < 60 || (bad && cposBad++ < 40)) send({ kind: "cpos", f: frame, n: ent.n, bad, b: [r1(cx), r1(cy), r1(cz - pz)], t: [r1(tx), r1(ty), r1(tz - pz)] });
+                    if (bad) { if (!okPos(tx, ty, tz)) { delete coinCache[key]; continue; } cx = tx; cy = ty; cz = tz; }
+                }
+                if (Math.abs(cx - 20 * Math.round(cx / 20)) > 2.5 && offLaneN++ < 60) send({ kind: "coff", f: frame, n: ent.n, x: r1(cx), y: r1(cy), dz: r1(cz - pz) });
+                e = coinCache[key] = { f: frame, x: cx, y: cy, z: cz, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: ent.n.split("/")[1] };
                 const k2 = "22 " + ent.n;
                 if (!seenNm[k2]) { seenNm[k2] = 1; const ex: any = (c.method("get_bounds").invoke() as any).field("m_Extents").value; send({ kind: "nm", L: 22, n: ent.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz), hy: r1(ex.field("y").value as number) }); }
             }
-            if (e.w && e.z > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200) { coinZ.unshift({ l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + 8 * e.w, y: e.y, z: e.z }); if (e.z - pz < 600) pwTrack[key] = { n: e.n || "", l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)), y: e.y, z: e.z }; }
-            else if (e.z > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200 && coinZ.length < MAXC - 8) coinZ.push({ l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + (e.w ? 8 : 0), y: e.y, z: e.z });
+            if (e.w && e.z > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200) { coinZ.unshift({ l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + 8 * e.w, y: e.y, z: e.z, x: e.x }); if (e.z - pz < 600) pwTrack[key] = { n: e.n || "", l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)), y: e.y, z: e.z }; }
+            else if (e.z > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200 && coinZ.length < MAXC - 8) coinZ.push({ l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + (e.w ? 8 : 0), y: e.y, z: e.z, x: e.x });
         }
     }
     function probeNames(pz: number) {
@@ -328,8 +340,8 @@ Il2Cpp.perform(() => {
             const tB = Date.now();
             nc = 0;
             for (const k in pwTrack) { const p = pwTrack[k]; if (p.z <= pz) { const pl = Math.max(0, Math.min(2, Math.round(px / 20) + 1)); send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), got: pl === p.l && Math.abs(py + 7 - p.y) < 12 }); delete pwTrack[k]; } }
-            for (const c of coinZ) { if (c.z - pz < 3) continue; cnF[nc * 3] = c.l; cnF[nc * 3 + 1] = c.y; cnF[nc * 3 + 2] = c.z - pz; nc++; }
-            cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, nc) * 12) as ArrayBuffer);
+            for (const c of coinZ) { if (c.z - pz < 3) continue; cnF[nc * 4] = c.l; cnF[nc * 4 + 1] = c.y; cnF[nc * 4 + 2] = c.z - pz; cnF[nc * 4 + 3] = c.x; nc++; }
+            cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, nc) * 16) as ArrayBuffer);
             // runner state for the simulation
             if (!changing || Math.abs(px - tgt * 20) > 21) tgt = cur;
             let lc = 0, ldir = 0;
