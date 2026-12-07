@@ -51,7 +51,11 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     float *rh = (float *)(coinA + STEPS + 8 - ((STEPS) & 7)), *rw = rh + STEPS * 3;
     float *pf = rw + STEPS * 3;
     float *cY = pf + STEPS * 3, *cX = cY + STEPS * 3;            /* mean height and sideways position of the coins in a (step, lane) cell; cLo = their number */                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
-    float v = st[8], g = st[9], v0 = st[10], dt = st[12], diveV = st[13];
+    float v = st[8], g = st[9], v0s = st[10], dt = st[12], diveV = st[13];
+    /* st[18]: steps the super sneakers still last (0 = not known / not worn), st[19]: the normal take-off speed. A jump
+       planned for after they run out is a normal jump (jumped onto a roof counting on a second high jump, the sneakers
+       ended 10 frames later, died in a gate). A jump already in the air keeps its curve (measured). */
+    int snk = (int)st[18]; float v0n = st[19] > 1 ? st[19] : v0s;
     int canAct = st[11] > 0.5f; int sinceLane = (int)st[16], lastDir = (int)st[17];
     int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS;
     float vd = v * dt; int npw = 0, pwS[8], pwL[8]; float pwY[8], pwW[8];
@@ -141,6 +145,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 if (!(ahead[i] > 0 || nr > 0 || coinA[i])) continue;
                 t.lane = (signed char)nl; t.lc = 5; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
             } else if (a == 3) {
+                float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
                 if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;

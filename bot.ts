@@ -229,7 +229,7 @@ Il2Cpp.perform(() => {
     const AN = ".LRUD";
     let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
-    let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
+    let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
     let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
@@ -355,6 +355,8 @@ Il2Cpp.perform(() => {
             // grounded -> Falling without a jump of ours, at most 6 frames ago)
             const fjLeft = !grounded && state === "Falling" && frame - offEdgeAt < 7 ? Math.ceil((7 - (frame - offEdgeAt)) / 3) : 0;
             const fj = fjLeft > 0;
+            // super sneakers last 10 s (measured 584..601 frames): what is left of them, in planner steps, with half a second kept back
+            stF[18] = sneakers ? Math.max(1, Math.floor((570 - (frame - sneakOnAt)) / 3)) : 0; stF[19] = Math.sqrt(2 * grav * 20);
             stF[14] = fjLeft; stF[16] = Math.min(99, Math.floor((frame - lastLane) / 3)); stF[17] = lastDirA;
             stF[15] = 0;
             if (!grounded && state === "CustomJumping" && sneakJump) {
@@ -404,7 +406,7 @@ Il2Cpp.perform(() => {
     // super sneakers on/off: known before the first power-up jump, so that it is planned with the right height
     try {
         const sm = findClass("SYBO.Subway.CharacterGraphicsController").method("SetSuperSneakersState", 1);
-        hook(sm, function (this: any, ...a: any[]) { if (!stopping) { if (sneakers && !a[0]) sneakOffAt = frame; sneakers = !!a[0]; send({ kind: "sneakers", on: !!a[0], f: frame }); } return (sm as any).bind(this).invoke(...a); });
+        hook(sm, function (this: any, ...a: any[]) { if (!stopping) { if (sneakers && !a[0]) sneakOffAt = frame; if (a[0]) sneakOnAt = frame; sneakers = !!a[0]; send({ kind: "sneakers", on: !!a[0], f: frame }); } return (sm as any).bind(this).invoke(...a); });
     } catch (e) { send({ kind: "err", e: "sneakers hook " + ("" + e).slice(0, 200) }); }
     try {
         const Stumble = findClass("SYBO.Subway.CharacterStumble");
