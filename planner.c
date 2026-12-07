@@ -212,6 +212,8 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                may still catch us there. That stops the fall and leaves the runner rolling off the end with no dive
                (dived past a roof end to roll under a bar, touched the last 4 units, fell slowly into the bar, died) */
             if (wasAir && t.air && sup[i * 3 + sl] < 20 && supR[i * 3 + sl] >= 20 && yPrev >= supR[i * 3 + sl] - 0.3f && t.y < supR[i * 3 + sl]) sHit = 1;
+            /* a roof edge holds further out than its 8.5 half-width (landed on the old lane's roof at 11 from its centre, the fall stopped and the next blocker was met from above): coming down through the old roof's height in that band is not something to plan on */
+            if (wasAir && t.air && t.lc > 0 && t.lc < nL && t.ldir != 0 && LOFF(t.lc) <= 11.5f && LOFF(t.lc) > 6.0f) { int ol = t.lane - t.ldir; if (ol >= 0 && ol <= 2 && supR[i * 3 + ol] >= 20 && yPrev >= supR[i * 3 + ol] - 0.3f && t.y < supR[i * 3 + ol]) sHit = 1; }
             lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
             hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.air) ? 5.0f : 14.0f)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
             for (kk = 0; kk < lcnt[i] && !dead; kk++) {
