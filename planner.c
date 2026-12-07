@@ -179,7 +179,10 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             } else if (t.y <= Sf && yPrev >= Sf - 2.5f - rr) { t.y = Sf; t.air = 0; t.vy = 0; t.p0 = 0; t.dive = 0;
                 /* touching down on the last two steps of a roof is as tight as passing an obstacle without the safety step:
                    one late frame and the roof is gone (fell in front of the next train after a frame hitch, died) */
-                if (Sf >= 20 && sup[(i + 2 < STEPS ? i + 2 : STEPS - 1) * 3 + sl] < 20) sHit = 1; }
+                if (Sf >= 20 && sup[(i + 2 < STEPS ? i + 2 : STEPS - 1) * 3 + sl] < 20) sHit = 1;
+                /* same at the other end: coming down within two steps behind the front of a roof. A frame hitch
+                   moved the touchdown in front of the train (fell 2 short of its front after a sneakers jump, died) */
+                if (Sf >= 20 && wasAir && i >= 2 && sup[(i - 2) * 3 + sl] < 20) sHit = 1; }
             lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
             hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.air) ? 5.0f : 14.0f)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
             for (kk = 0; kk < lcnt[i] && !dead; kk++) {
