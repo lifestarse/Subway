@@ -161,13 +161,13 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
                 if (t.y > 20 && t.lc > 0 && t.lc < nL && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
-                t.air = 1; t.vy = v0; t.roll = 0; t.dive = 0; t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
+                t.air = 1; t.vy = v0; if (t.roll > 0) t.roll = (signed char)-(t.roll + 3); t.dive = 0; t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
             } else if (a == 4) {
                 if (t.air) {
                     /* roll in mid-air = fast descent. Worth trying when it gets us down before an obstacle, under a bar,
                        or onto a roof that is below us now or shortly (searching it everywhere only bloats the search) */
                     int j3 = i + 3 < STEPS ? i + 3 : STEPS - 1;
-                    if (t.dive || t.y < 1.5f || t.roll > 0) continue;
+                    if (t.dive || t.y < 1.5f || t.roll != 0) continue;
                     if (t.y > 70) continue;   /* up where only a pogo stick gets us a dive is not the dive we know: it came down at -317 instead of -87 (planned a landing with it, died) */   /* rolled off a roof end: the game takes no dive until the roll is over (4 presses ignored, died) */   /* works at any fall speed, it only has to come before touchdown */
                     if (!((lowA[i * 3 + t.lane] & 6) || (t.y > 31 && (sup[i * 3 + t.lane] >= 20 || sup[j3 * 3 + t.lane] >= 20)))) continue;
                     t.dive = 1; t.p1 = 0; t.roll = 12; if (t.vy > -diveV) t.y += 0.3f * dt * (t.vy + diveV); t.vy = -diveV; }   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
@@ -264,7 +264,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -2; } else if (t.roll < 0) t.roll++;
             yb = (int)(t.y / 1.5f); if (yb < 0) yb = 0; if (yb > 63) yb = 63;
             vb = t.air ? (int)((t.vy + 320) / 10) : 0; if (vb < 0) vb = 0; if (vb > 63) vb = 63;
-            key = t.lane | (t.lc << 2) | ((t.lc > 0 && t.ldir > 0) ? 32 : 0) | (t.air << 6) | (t.dive << 7) | ((t.roll + 2) << 8) | (yb << 12) | (vb << 18) | ((t.p0 > 0) << 24) | (t.p1 << 25);
+            key = t.lane | (t.lc << 2) | ((t.lc > 0 && t.ldir > 0) ? 32 : 0) | (t.air << 6) | (t.dive << 7) | ((t.roll + 16) << 26) | (yb << 12) | (vb << 18) | ((t.p0 > 0) << 24) | (t.p1 << 25);
             h = ((unsigned int)key * 2654435761u) >> 19;
             for (;;) {
                 if (hgen[h] != G) {
