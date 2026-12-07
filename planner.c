@@ -1,0 +1,289 @@
+
+#define STEPS 200
+/* sideways offset left to the target lane, by steps remaining (measured: 20 -> 15.8 -> 9.4 -> 3 -> 0) */
+#define LOFF(c) ((c) >= 5 ? 20.0f : (c) == 4 ? 15.8f : (c) == 3 ? 9.4f : (c) == 2 ? 3.0f : 0.0f)
+/* beam: the MAXS best states (by score) of up to GEN successors are kept per step */
+#ifndef MAXS
+#define MAXS 200
+#endif
+#ifndef GEN
+#define GEN (5 * MAXS)
+#endif
+#ifndef HS
+#define HS 8192
+#endif
+#define LCAP 30
+#ifndef RSV
+#define RSV 10
+#endif
+/* part of the step that passes before a front edge reaches us (the height at that moment decides: on top or crash) */
+#define FRAC(f) ((f) < 0 ? 0.0f : (f) > 1 ? 1.0f : (f))
+/* super-sneakers jump: rise per step, measured (0.2 -> 12 -> 21.9 -> 26.9 -> ... -> 40.2), then an ordinary fall */
+#define CJD(k) ((k) == 1 ? 11.8f : (k) == 2 ? 9.9f : (k) == 3 ? 5.0f : (k) == 4 ? 4.0f : (k) == 5 ? 3.1f : (k) == 6 ? 2.3f : (k) == 7 ? 1.7f : (k) == 8 ? 1.1f : (k) == 9 ? 0.7f : (k) == 10 ? 0.3f : (k) == 11 ? 0.1f : 0.0f)
+#define PLAT(q) ((q)[3] > 5 && (q)[3] < 20 && (q)[2] < 5 && (q)[5] - (q)[4] > 60)   /* long low box: a platform, not a barrier */
+typedef struct { float y, vy, score; signed char lane, lc, ldir, air, dive, roll; unsigned char p0, p1, sh; } S;   /* sh: steps on which the plan had no safety step before an obstacle */
+static void cp(S *d, const S *s) { *d = *s; }
+
+/* bx: nb * 8 floats  x0 x1 y0 y1 z0 z1 w flag   (z relative to the runner, w = own speed of the box towards us, flag 1 = ramp part)
+   rp: nr * 4 floats  lane r0 r1 unused          (ramp: surface rises from the ground at r0 to roof height at r1)
+   cn: nc * 3 floats  lane y z
+   st: lane lc ldir y vy air dive roll speed grav v0 canAct dt diveV forgivingJumpSteps
+   out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs */
+int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work) {
+    int *out = (int *)work;                 /* result: first 256 bytes of the work buffer (8 arguments: all in registers) */
+    int *hdr = (int *)(work + 256);         /* no static data: everything lives in the caller's work buffer */
+    S *cur = (S *)(work + 272), *nxt = cur + GEN, *tmp;
+    int G;
+    short *tpar = (short *)(nxt + GEN); unsigned char *tact = (unsigned char *)(tpar + GEN); short *sel = (short *)(tact + GEN + (GEN & 1)); short *par = sel + GEN;
+    unsigned char *actA = (unsigned char *)(par + STEPS * MAXS);
+    int *hkey = (int *)(actA + STEPS * MAXS);
+    int *hgen = hkey + HS;
+    short *hidx = (short *)(hgen + HS);
+    short *list = hidx + HS;
+    unsigned char *lcnt = (unsigned char *)(list + STEPS * LCAP);
+    unsigned char *cLo = lcnt + STEPS, *cHi = cLo + STEPS * 3;
+    short *ahead = (short *)(cHi + STEPS * 3);
+    float *sup = (float *)(ahead + STEPS);                       /* roof height under lane l at step i, 0 = none */
+    unsigned char *hasB = (unsigned char *)(sup + STEPS * 3);    /* bit0: obstacle at body height in lane, bit1: one that can be rolled under */
+    unsigned char *lowA = hasB + STEPS * 3;                      /* the same, OR-ed over the next 8 steps */
+    unsigned char *endA = lowA + STEPS * 3;                      /* roof under this lane ends within the next steps */
+    unsigned char *coinA = endA + STEPS * 3;
+    float *rh = (float *)(coinA + STEPS + 8 - ((STEPS) & 7)), *rw = rh + STEPS * 3;
+    float *pf = rw + STEPS * 3;                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
+    float v = st[8], g = st[9], v0 = st[10], dt = st[12], diveV = st[13];
+    int canAct = st[11] > 0.5f; int sinceLane = (int)st[16], lastDir = (int)st[17];
+    int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS;
+    float vd = v * dt; int npw = 0, pwS[8], pwL[8]; float pwY[8], pwW[8];
+    if (hdr[1] != 0x5AB07) { for (i = 0; i < HS; i++) hgen[i] = 0; hdr[0] = 0; hdr[1] = 0x5AB07; }
+    G = hdr[0];
+    for (i = 0; i < STEPS; i++) { lcnt[i] = 0; }
+    for (i = 0; i < STEPS * 3; i++) { cLo[i] = 0; cHi[i] = 0; }
+    for (b = 0; b < nb; b++) {
+        const float *q = bx + b * 8;
+        float ab = (v + q[6]) * dt; int ilo, ihi;
+        if (q[7] != 0) continue;
+        if (ab < 0.5f) ab = 0.5f;
+        if (q[5] + 3 < 0) continue;
+        { float mg = q[3] < 20 ? 6.0f : 3.0f;   /* low obstacles get extra room in front and behind */
+          if (q[5] + mg < 0) continue;
+          ilo = (int)((q[4] - mg) / ab) - 1; if (ilo < 0) ilo = 0;
+          ihi = (int)((q[5] + mg) / ab); if (ihi >= STEPS) ihi = STEPS - 1; }
+        for (i = ilo; i <= ihi; i++) if (lcnt[i] < LCAP) list[i * LCAP + lcnt[i]++] = (short)b;
+    }
+    { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += lcnt[i]; if (i + 17 < STEPS) acc -= lcnt[i + 17]; ahead[i] = (short)acc; } }
+    for (k = 0; k < nc; k++) {
+        const float *q = cn + k * 3; int l = (int)q[0]; int si = (int)(q[2] / vd);
+        /* lane + 8: a power-up or token, worth far more than a coin and matched by its real height */
+        if (l >= 8) { if (npw < 8 && q[2] >= 0 && si < STEPS && (l & 7) <= 2) { pwS[npw] = si; pwL[npw] = l & 7; pwY[npw] = q[1]; pwW[npw] = l >= 16 ? 8.0f : 30.0f; npw++; } continue; }
+        if (q[2] < 0 || si >= STEPS || l < 0 || l > 2) continue;
+        if (q[1] < 18) { if (cLo[si * 3 + l] < 250) cLo[si * 3 + l]++; } else { if (cHi[si * 3 + l] < 250) cHi[si * 3 + l]++; }
+    }
+    for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) {
+        float lx = (k - 1) * 20.0f, sv = 0, pv = 0, te = (float)(i + 1); int kk; unsigned char hb = 0;
+        for (kk = 0; kk < lcnt[i]; kk++) {
+            const float *q = bx + list[i * LCAP + kk] * 8; float ab = (v + q[6]) * dt;
+            if (!(q[0] < lx + 3 && q[1] > lx - 3)) continue;
+            if (q[4] - ab * te > 6 || q[5] - ab * (te - 1) < -6) continue;
+            if (q[3] < 20 && (!PLAT(q) || q[4] - ab * te > -12)) hb |= 1;   /* low: can be jumped (a platform only at its front: along its top the open jump gate made sneakers hop all the way) */
+            if (PLAT(q) && q[4] - ab * te <= -5 && q[5] - ab * te >= 4 && q[3] > pv) pv = q[3];
+            if (q[2] >= 4 && q[2] < 20) hb |= 2;            /* bar: can be rolled under */
+            if (q[3] > 31 && q[2] < 60) hb |= 8;            /* sticks up above roof level */
+            if (q[3] >= 20 && q[3] <= 31 && q[2] < 4) hb |= 16;   /* train front: a high (power-up) jump can land on it */
+            if (q[3] >= 20 && q[3] < 60 && q[2] < 4 && q[4] - ab * te <= -5 && q[5] - ab * te >= 4 && q[3] > sv) sv = q[3];   /* with a margin at both ends */
+        }
+        sup[i * 3 + k] = sv; pf[i * 3 + k] = pv; hasB[i * 3 + k] = hb;
+    }
+    for (k = 0; k < 3; k++) {
+        int cacc = 0;
+        for (i = STEPS - 1; i >= 0; i--) {
+            unsigned char o = 0, e = 0; int j;
+            for (j = i; j < i + 8 && j < STEPS; j++) o |= hasB[j * 3 + k];
+            for (j = i + 3; j < i + 14 && j < STEPS; j++) { if (hasB[j * 3 + k] & 1) o |= 4; if (hasB[j * 3 + k] & 16) o |= 32; }
+            for (j = i + 1; j < i + 7 && j < STEPS; j++) if (sup[j * 3 + k] < 20) e = 1;
+            lowA[i * 3 + k] = o; endA[i * 3 + k] = e;
+        }
+        (void)cacc;
+    }
+    { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += cLo[i * 3] + cLo[i * 3 + 1] + cLo[i * 3 + 2] + cHi[i * 3] + cHi[i * 3 + 1] + cHi[i * 3 + 2]; coinA[i] = acc > 0; if (i + 20 < STEPS) { int j = i + 20; acc -= cLo[j * 3] + cLo[j * 3 + 1] + cLo[j * 3 + 2] + cHi[j * 3] + cHi[j * 3 + 1] + cHi[j * 3 + 2]; } } }
+    for (i = 0; i < STEPS * 3; i++) { rh[i] = 0; rw[i] = -1000; }
+    for (k = 0; k < nr; k++) { const float *q = rp + k * 4; int l = (int)q[0]; if (l < 0 || l > 2) continue;
+        for (i = 0; i < STEPS; i++) { float te = (float)(i + 1), r1 = q[2] - vd * te, hh; if (r1 - 90 > 2 || r1 < -2) continue;
+            /* measured on the real ramps: the slope is ~62 long and reaches roof height 24 before the end of its parts */
+            hh = 29.2f - 29.0f * (r1 - 24.0f) / 62.0f; if (hh > 29.2f) hh = 29.2f; if (hh > rw[i * 3 + l]) rw[i * 3 + l] = hh; if (hh < 0.2f) hh = 0.2f; if (hh > rh[i * 3 + l]) rh[i * 3 + l] = hh; } }
+    cur[0].lane = (signed char)st[0]; cur[0].lc = (signed char)st[1]; cur[0].ldir = (signed char)st[2];
+    cur[0].y = st[3]; cur[0].vy = st[4]; cur[0].air = (signed char)st[5]; cur[0].dive = (signed char)st[6]; cur[0].roll = (signed char)st[7];
+    cur[0].score = 0; cur[0].sh = 0; cur[0].p0 = (unsigned char)(st[5] > 0.5f && st[4] <= 0 && !(st[6] > 0.5f) ? st[14] : 0); cur[0].p1 = (unsigned char)(st[5] > 0.5f && !(st[6] > 0.5f) ? st[15] : 0);
+    n = 1;
+    /* plan only as far as the world is actually known: up to the end of the farthest sensed obstacle. Beyond it the
+       model would see empty track that is not really empty, and the steps there only reward wishful routes. */
+    { float zmax = 0; for (b = 0; b < nb; b++) { const float *q = bx + b * 8; if (q[7] == 0 && q[5] > zmax) zmax = q[5]; }
+      for (k = 0; k < nr; k++) if (rp[k * 4 + 2] > zmax) zmax = rp[k * 4 + 2];
+      N = (int)(zmax / vd) + 2; if (N < 20) N = 20; if (N > STEPS) N = STEPS; hdr[2] = N; }
+    for (i = 0; i < N; i++) {
+        float te = (float)(i + 1);
+        m = 0; G++;
+        for (s = 0; s < n; s++) for (a = 0; a < 5; a++) {
+            S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, kk, wasAir, edgeJ = 0, jl = 0, sHit = 0;
+            unsigned int h; int key, yb, vb;
+            if (i == 0 && a && !canAct) continue;
+            cp(&t, &cur[s]);
+            if (a == 1 || a == 2) {
+                int d = a == 1 ? -1 : 1, nl = t.lane + d;
+                if (t.lc != 0 || nl < 0 || nl > 2) continue;
+                if (!(ahead[i] > 0 || nr > 0 || coinA[i])) continue;
+                t.lane = (signed char)nl; t.lc = 5; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
+            } else if (a == 3) {
+                if (t.air && !(t.p0 > 0 && !t.dive)) continue;
+                if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & 1) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
+                if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
+                if (t.y > 20 && t.lc > 0 && t.lc <= 4 && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
+                t.air = 1; t.vy = v0; t.roll = 0; t.dive = 0; t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
+            } else if (a == 4) {
+                if (t.air) {
+                    /* roll in mid-air = fast descent. Worth trying when it gets us down before an obstacle, under a bar,
+                       or onto a roof that is below us now or shortly (searching it everywhere only bloats the search) */
+                    int j3 = i + 3 < STEPS ? i + 3 : STEPS - 1;
+                    if (t.dive || t.y < 1.5f || t.roll > 0) continue;   /* rolled off a roof end: the game takes no dive until the roll is over (4 presses ignored, died) */   /* works at any fall speed, it only has to come before touchdown */
+                    if (!((lowA[i * 3 + t.lane] & 6) || (t.y > 31 && (sup[i * 3 + t.lane] >= 20 || sup[j3 * 3 + t.lane] >= 20)))) continue;
+                    t.dive = 1; t.p1 = 0; t.roll = 12; if (t.vy > -diveV) { t.y += 0.3f * dt * (t.vy + diveV); t.vy = -diveV; } }   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
+                else { if (t.roll != 0 || !(lowA[i * 3 + t.lane] & (t.y > 20 ? 10 : 2))) continue; t.roll = 12; }   /* on a roof: also under a gate lintel / tunnel edge */
+            }
+            if (a) cost = a <= 2 ? 0.30f + 0.0002f * i : 0.08f + 0.0004f * i;
+            /* hopping back and forth between routes that are worth the same: a second lane change within a second of the last
+               one must buy something real (survival is not affected, costs only rank the survivors) */
+            if (a && a <= 2) { if (lastDir && a != lastDir) { if (i + sinceLane < 40) cost += 2.0f; }   /* straight back where we came from within 2 s */
+                               else if (i + sinceLane < 20) cost += 0.6f; }
+            if (a == 4 && t.air) cost += 0.15f;
+            if (edgeJ) cost += 1.5f;
+            xa = (t.lane - 1) * 20.0f - t.ldir * LOFF(t.lc);
+            if (t.lc > 0) t.lc--;
+            xb = (t.lane - 1) * 20.0f - t.ldir * LOFF(t.lc);
+            xmin = (xa < xb ? xa : xb) - 3; xmax = (xa > xb ? xa : xb) + 3;
+            sl = (t.lc >= 4) ? t.lane - t.ldir : t.lane;   /* which train is under our feet: trains are 8.5 wide each side, lanes 20 apart */
+            lx = (sl - 1) * 20.0f;
+            yPrev = t.y; wasAir = t.air;
+            if (t.air && t.p1) { t.y += CJD(t.p1); t.vy = 0; if (++t.p1 > 13) t.p1 = 0; }
+            else if (t.air) { float d2 = jl ? 0.67f * dt : dt; t.y += t.vy * d2 - 0.5f * g * d2 * d2; t.vy -= g * d2; if (t.p0) t.p0--; }   /* jl: the jump starts a third of a step late (measured y 3.0, vy 83 one tick after take-off) */
+            yRaw = t.y;
+            Sf = 0.2f;
+            if (t.lc == 3 && t.ldir != 0) {   /* over the gap between two lanes: walking is carried across only roof to roof, and nothing can be landed on here */
+                float a1 = sup[i * 3 + t.lane - t.ldir], a2 = sup[i * 3 + t.lane];
+                if (!t.air && a1 >= 20 && a1 <= yPrev + 3.5f && a2 >= 20 && a2 <= yPrev + 3.5f) Sf = a2;
+            } else if (sup[i * 3 + sl] >= 20 && sup[i * 3 + sl] <= yPrev + 3.5f) Sf = sup[i * 3 + sl];
+            else if (pf[i * 3 + sl] > 0 && pf[i * 3 + sl] <= yPrev + 1.0f) Sf = pf[i * 3 + sl];   /* a station platform: run on it once on top (landed from a jump); from the track its front is a wall */
+            (void)lx;
+            if (t.lc == 0 || (t.air && yPrev > 23.5f)) { float hh = rh[i * 3 + sl]; if (hh <= yPrev + 8 && hh > Sf) { float hp = i > 0 ? rh[(i - 1) * 3 + sl] : hh - 29.0f * vd / 62.0f; if (hp < 0.2f) hp = 0.2f; Sf = hh; rr = hh > hp ? hh - hp : 0; } }   /* rr: how far the slope rose under us during this step */
+            if (!t.air) {
+                if (Sf >= t.y - 1.0f && Sf <= t.y + 8) t.y = Sf;
+                else if (Sf < t.y - 1.0f) { t.air = 1; t.vy = -23; t.y -= 0.9f; t.p0 = 2; }   /* walking off an edge: drops 0.9, 1.3, 1.8 per step (measured); a jump is still accepted for a moment */
+            } else if (t.y <= Sf && yPrev >= Sf - 2.5f - rr) { t.y = Sf; t.air = 0; t.vy = 0; t.p0 = 0; t.dive = 0;
+                /* touching down on the last two steps of a roof is as tight as passing an obstacle without the safety step:
+                   one late frame and the roof is gone (fell in front of the next train after a frame hitch, died) */
+                if (Sf >= 20 && sup[(i + 2 < STEPS ? i + 2 : STEPS - 1) * 3 + sl] < 20) sHit = 1; }
+            lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
+            hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.air) ? 5.0f : 14.0f)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
+            for (kk = 0; kk < lcnt[i] && !dead; kk++) {
+                const float *q = bx + list[i * LCAP + kk] * 8; float tol, ab = (v + q[6]) * dt, mg = q[3] < 20 ? 6.0f : 3.0f; int early;
+                if (q[1] <= xmin || q[0] >= xmax) continue;
+                if (q[5] - ab * (te - 1) < -mg) continue;   /* not level with us during this step */
+                /* One step of slack: an obstacle that would be hit if we were one step further on (frame times jitter by about
+                   a frame, a planner step is three) is not a crash but a marked step. Marked steps cost score and, at the
+                   end, the plan with the fewest of them wins, whatever its score: a route keeps its safety step wherever
+                   one exists and goes without only where there is no other way (it used to be a hard rule plus a second,
+                   exact planner call when everything died). */
+                early = q[4] - ab * te > mg;
+                if (early && q[4] - ab * te > mg + ab) continue;
+                /* roofs can be landed on from above (or walked onto from a ramp); arriving at the front of one while
+                   below its top is a crash, not a landing; low obstacles need clearance */
+                tol = (q[3] < 20 && !PLAT(q)) ? -2.0f : ((!wasAir && !t.air) || (q[4] - ab * (te - 1) < -3 && xa > q[0] - 1 && xa < q[1] + 1)) ? 2.5f : (xa > q[0] - 1 && xa < q[1] + 1) ? 0.3f : -0.5f;   /* coming in from the side in the air: must be clearly above the edge (stumbles seen at +0.1) */   /* ...nor is drifting into its side */
+                if (((q[3] >= 20 && q[3] <= 31) || PLAT(q)) && yPrev >= q[3] - 6 && (!wasAir ? (xb < q[0] || xb > q[1]) : (xb < q[0] - 2.5f || xb > q[1] + 2.5f))) continue;   /* stepping sideways off this roof: its side is not in the way */
+                if (early) { if (lo < q[3] - tol && hi > q[2]) sHit = 1; continue; }
+                /* coming down over the front of a roof: what counts is the height at the moment the front arrives, whatever
+                   the height at the end of the step (it used to be checked only when the step ended below the top: 0.02 of
+                   height switched between no margin and a 1.5 margin) */
+                if (wasAir && q[3] >= 20 && q[3] <= 30 && q[5] - q[4] > 20 && yPrev >= q[3] - 0.3f && xa > q[0] - 1 && xa < q[1] + 1) {
+                    float f0 = (q[4] - ab * (te - 1) - 2) / ab;
+                    if (f0 > 0 && f0 <= 1 && yPrev + (yRaw - yPrev) * f0 < q[3] + 0.2f) { dead = 1; break; }
+                }
+                if (lo < q[3] - tol && hi > q[2]) {   /* in the air under a lintel / tunnel edge: keep a margin, routes that scrape it fail in the game */
+                    /* a roof whose end is already under/behind us: nothing to land on and nothing to hit, we drop past its back */
+                    if (wasAir && q[3] >= 20 && yPrev >= q[3] - 0.3f && q[5] - ab * te < 4) continue;
+                    if (PLAT(q) && q[5] - ab * te < 4 && xa > q[0] - 1 && xa < q[1] + 1 && yPrev >= q[2]) continue;   /* walked off the end of a platform */
+                    /* came down onto the front edge of a roof from above: the game lands these */
+                    if (wasAir && q[3] >= 20 && q[3] <= 30 && q[5] - q[4] > 20 && yPrev >= q[3] - 0.3f && yPrev + (t.y - yPrev) * FRAC((q[4] - ab * (te - 1) - 2) / ab) >= q[3] + 0.2f   /* +1.5: arrived 0.3 under the edge where the plan had us above it (stumble) */ && t.vy <= 0 && xa > q[0] - 1 && xa < q[1] + 1) { t.y = q[3]; t.air = 0; t.vy = 0; t.p0 = 0; lo = q[3]; t.dive = 0; }
+                    else dead = 1;
+                }
+            }
+            if (nr) for (kk = 0; kk < 3 && !dead; kk++) {
+                float lxr = (kk - 1) * 20.0f;
+                if (!(xmin < lxr + 8.5f && xmax > lxr - 8.5f)) continue;
+                if (t.y < rw[i * 3 + kk] - 4) dead = 1;
+            }
+            if (dead) continue;
+            if (sHit) { t.score -= 6.0f; if (t.sh < 250) t.sh++; }
+            t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? 0.6f : 0.0f);
+            for (kk = 0; kk < npw; kk++) if ((pwS[kk] == i || pwS[kk] + 1 == i) && pwL[kk] == sl && t.y + 7.0f - pwY[kk] < 12.0f && pwY[kk] - t.y - 7.0f < 12.0f) t.score += pwW[kk];
+            if (t.y < 10) t.score += 0.15f * cLo[i * 3 + sl]; else if (t.y >= 20 && t.y < 45) t.score += 0.15f * cHi[i * 3 + sl];
+            /* after a roll the character stands for a moment before the next one can start: a second roll chained onto
+               the first left it upright for a frame under a bar (died twice). Negative = steps of that pause left. */
+            if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -2; } else if (t.roll < 0) t.roll++;
+            yb = (int)(t.y / 1.5f); if (yb < 0) yb = 0; if (yb > 63) yb = 63;
+            vb = t.air ? (int)((t.vy + 320) / 10) : 0; if (vb < 0) vb = 0; if (vb > 63) vb = 63;
+            key = t.lane | (t.lc << 2) | ((t.lc > 0 && t.ldir > 0) ? 32 : 0) | (t.air << 6) | (t.dive << 7) | ((t.roll + 2) << 8) | (yb << 12) | (vb << 18) | ((t.p0 > 0) << 24) | (t.p1 << 25);
+            h = ((unsigned int)key * 2654435761u) >> 19;
+            for (;;) {
+                if (hgen[h] != G) {
+                    if (m < GEN) { hgen[h] = G; hkey[h] = key; hidx[h] = (short)m; cp(&nxt[m], &t); tpar[m] = (short)s; tact[m] = (unsigned char)a; m++; }
+                    break;
+                }
+                if (hkey[h] == key) { int j = hidx[h]; if (t.score > nxt[j].score) { cp(&nxt[j], &t); tpar[j] = (short)s; tact[j] = (unsigned char)a; } break; }
+                h = (h + 1) & (HS - 1);
+            }
+        }
+        if (m == 0) break;
+        if (m > MAXS) {   /* keep the MAXS best by score: quickselect over indices, then compact */
+            /* the roof bonus must not crowd out the routes that stay low: if the roofs end in a dead end those are the
+               only ones left. The RSV best states of every lane x level (ground / roof height) cell always stay in the beam. */
+            int lo2, hi2 = m - 1, kth = MAXS - 1, q2, nres = 0, c2, r2; unsigned char rsv[GEN]; short top[6 * RSV]; int tc[6];
+            for (c2 = 0; c2 < 6; c2++) tc[c2] = 0;
+            for (q2 = 0; q2 < m; q2++) {
+                int c = nxt[q2].lane * 2 + (nxt[q2].y >= 15 ? 1 : 0), p; short *tp; rsv[q2] = 0;
+                if (c < 0 || c > 5) continue;
+                tp = top + c * RSV; p = tc[c];
+                if (p == RSV) { if (nxt[tp[RSV - 1]].score >= nxt[q2].score) continue; p = RSV - 1; } else tc[c]++;
+                while (p > 0 && nxt[tp[p - 1]].score < nxt[q2].score) { tp[p] = tp[p - 1]; p--; }
+                tp[p] = (short)q2;
+            }
+            for (c2 = 0; c2 < 6; c2++) for (r2 = 0; r2 < tc[c2]; r2++) { rsv[top[c2 * RSV + r2]] = 1; sel[nres++] = top[c2 * RSV + r2]; }
+            lo2 = nres; r2 = nres;
+            for (q2 = 0; q2 < m; q2++) if (!rsv[q2]) sel[r2++] = (short)q2;
+            while (lo2 < hi2) {
+                float pv = nxt[sel[(lo2 + hi2) >> 1]].score; int a2 = lo2, b2 = hi2;
+                while (a2 <= b2) { while (nxt[sel[a2]].score > pv) a2++; while (nxt[sel[b2]].score < pv) b2--; if (a2 <= b2) { short tt = sel[a2]; sel[a2] = sel[b2]; sel[b2] = tt; a2++; b2--; } }
+                if (kth <= b2) hi2 = b2; else if (kth >= a2) lo2 = a2; else break;
+            }
+            for (q2 = 0; q2 < MAXS; q2++) { int o = sel[q2]; cp(&cur[q2], &nxt[o]); par[i * MAXS + q2] = tpar[o]; actA[i * MAXS + q2] = tact[o]; }
+            tmp = cur; cur = nxt; nxt = tmp;   /* cur now holds the compacted set (swapped back below) */
+            m = MAXS;
+        } else { for (k = 0; k < m; k++) { par[i * MAXS + k] = tpar[k]; actA[i * MAXS + k] = tact[k]; } }
+        tmp = cur; cur = nxt; nxt = tmp; n = m; alive = i + 1; if (n > maxn) maxn = n;
+    }
+    hdr[0] = G;
+    out[0] = 0; out[1] = alive >= N ? STEPS : alive;   /* STEPS = survives to the end of the known world */ out[2] = maxn; out[3] = 0; out[4] = 0;
+    if (alive > 0) {
+        int best = 0, idx, cnt = 0, total = 0;
+        for (s = 1; s < n; s++) if (cur[s].sh < cur[best].sh || (cur[s].sh == cur[best].sh && cur[s].score > cur[best].score)) best = s;
+        hdr[3] = cur[best].sh;
+        out[4] = (int)(cur[best].score * 10);
+        idx = best;
+        for (k = alive - 1; k >= 0; k--) { if (actA[k * MAXS + idx]) total++; idx = par[k * MAXS + idx]; }
+        idx = best; cnt = total;
+        for (k = alive - 1; k >= 0; k--) {
+            int ac = actA[k * MAXS + idx];
+            if (ac) { cnt--; if (cnt < 12) { out[5 + cnt * 2] = k; out[6 + cnt * 2] = ac; } if (k == 0) out[0] = ac; }
+            idx = par[k * MAXS + idx];
+        }
+        out[3] = total < 12 ? total : 12;
+    }
+    return out[0];
+}

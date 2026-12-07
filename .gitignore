@@ -1,0 +1,13 @@
+node_modules/
+venv/
+logs/
+frida-server
+*.jsonl
+*.out
+*.js
+*.js.new
+planner.so
+planner.b64
+planner_bin.ts
+dump.cs
+bot.ts.*

@@ -1,0 +1,63 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work);
+static char *work; static const char *AN = ".LRUD";
+static void run(const char *name, float *bx, int nb, float *rp, int nr, float *st) {
+    int *out = (int *)work; clock_t c = clock(); int i;
+    plan(bx, nb, rp, nr, 0, 0, st, work);
+    printf("%-34s act=%c alive=%d states=%d score=%.1f  %.2fms  plan:", name, AN[out[0]], out[1], out[2], out[4] / 10.0, 1000.0 * (clock() - c) / CLOCKS_PER_SEC);
+    for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
+    printf("\n");
+}
+int main() {
+    work = calloc(1, 2 << 20);
+    /* lane lc ldir y vy air dive roll speed grav v0 canAct dt */
+    float st[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+    { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 300, 302, 0, 0}; run("jump blocker @300", b, 1, 0, 0, st); }
+    { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 30, 32, 0, 0}; run("jump blocker @30 (now)", b, 1, 0, 0, st); }
+    { float b[] = {-9.7f, 9.7f, 10.4f, 29.2f, 200, 202, 0, 0}; run("roll bar @200", b, 1, 0, 0, st); }
+    { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 250, 600, 0, 0}; run("train lane0 @250", b, 1, 0, 0, st); }
+    { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 250, 600, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, -50, 100, 0, 0, -28.5f, -11.5f, 1.2f, 29.2f, 100, 700, 0, 0}; run("train ahead, R clears at 100", b, 3, 0, 0, st); }
+    { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 250, 600, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, -50, 2000, 0, 0, -28.5f, -11.5f, 1.2f, 29.2f, -50, 2000, 0, 0}; run("boxed in (must die @~1.2s)", b, 3, 0, 0, st); }
+    { float b[] = {11.5f, 28.5f, 1.2f, 29.2f, 300, 900, 0, 0}; float r[] = {2, 200, 300, 0}; run("ramp in lane 1 (should go R)", b, 1, r, 1, st); }
+    { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 150, 500, 0, 0}; float r[] = {1, 50, 150, 0}; run("ramp own lane -> roof", b, 1, r, 1, st); }
+    { float s2[20] = {1, 0, 0, 29.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 200, 700, 0, 0}; run("roof ends, roof in lane 1 ahead", b, 2, 0, 0, s2);
+      float b2[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 120, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, 190, 700, 0, 0}; run("roof gap 70 same lane", b2, 2, 0, 0, s2);
+      float b3[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 400, 900, 150, 0}; run("roof ends, MOVING roof lane 1", b3, 2, 0, 0, s2);
+      float b4[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 120, 0, 0, -9.7f, 9.7f, -0.4f, 11.6f, 225, 227, 0, 0}; run("roof ends, blocker at landing", b4, 2, 0, 0, s2); }
+    { float b[200 * 8]; int n = 0, i; srand(3);
+      for (i = 0; i < 150; i++) { int l = rand() % 3 - 1; float z = 100 + (rand() % 1900); int k = rand() % 3; float len = k == 0 ? 2 : 60 + rand() % 200;
+        b[n * 8] = l * 20 - 8.5f; b[n * 8 + 1] = l * 20 + 8.5f; b[n * 8 + 2] = k == 0 ? (rand() % 2 ? -0.4f : 10.4f) : 1.2f; b[n * 8 + 3] = k == 0 ? (b[n * 8 + 2] < 0 ? 11.6f : 29.2f) : 29.2f; b[n * 8 + 4] = z; b[n * 8 + 5] = z + len; b[n * 8 + 6] = 0; b[n * 8 + 7] = 0; n++; }
+      run("random dense world (timing)", b, n, 0, 0, st); }
+    { float s3[20] = {1, 0, 0, 28.3f, -18, 1, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 2, 0, 99};
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 60, 400, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, -50, 400, 0, 0, -28.5f, -11.5f, 1.2f, 29.2f, -50, 400, 0, 0}; run("just off roof edge, forgiving jump", b, 3, 0, 0, s3); }
+    { float s4[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 122.47f, 1, 0.05f, 90, 0, 0, 99};
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 150, 600, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 150, 600, 0, 0, -28.5f, -11.5f, 1.2f, 29.2f, 150, 600, 0, 0}; run("sneakers: trains in all lanes", b, 3, 0, 0, s4); }
+    { float s5[20] = {1, 0, 0, 8.5f, -80, 1, 0, 0, 164, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 64, 400, 0, 0}; float r[] = {1, -29.2f, 68.6f, 0}; run("falling onto a ramp (logged f2307)", b, 1, r, 1, s5); }
+    { float s6[20] = {1, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 600, 0, 0, -30, 30, 38.9f, 53.9f, 300, 425, 0, 0, 11.1f, 63, -2, 48, 300, 425, 0, 0, -63, -10.8f, -2, 48, 300, 425, 0, 0}; run("roof runs into gate (roll under lintel)", b, 4, 0, 0, s6);
+      float s7[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+      float b2[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 200, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, -100, 600, 0, 0, -30, 30, 38.9f, 53.9f, 300, 425, 0, 0, 11.1f, 63, -2, 48, 300, 425, 0, 0, -63, -10.8f, -2, 48, 300, 425, 0, 0}; run("side roof, gate open in lane 0 w/ train", b2, 5, 0, 0, s7); }
+    { float s8[20] = {0, 0, 0, 33.6f, -107, 1, 1, 10, 198, 200, 89.44f, 1, 0.05f, 100, 0, 0, 99};
+      float b[] = {-28.5f, -11.5f, 1.2f, 29.2f, 19, 200, 150, 0}; run("dive onto moving train front (must die)", b, 1, 0, 0, s8);
+      float b2[] = {-28.5f, -11.5f, 1.2f, 29.2f, 4, 200, 150, 0}; run("same, front arrives early (lands)", b2, 1, 0, 0, s8); }
+    { float s9[20] = {1, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
+      /* roofs A (lane 0) and B (lane 1) run into a wall above roof level 6.4 s ahead. Lane -1 ground is free, but a side
+         wall separates it from lane 0 from z 400 on: the only survivors left the roof within 1.6 s and then ran low for 5 s. */
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, -100, 2100, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 100, 2100, 0, 0, -30, 30, 31, 60, 1600, 1620, 0, 0, -11.5f, -8.5f, 0, 60, 400, 1620, 0, 0}; run("roof route is a dead end (must leave early)", b, 4, 0, 0, s9); }
+    { float sa[20] = {2, 0, 0, 0.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
+      float b[] = {11, 29, 3.3f, 8.3f, 300, 480, 0, 0, -29, -11, 3.3f, 8.3f, 300, 480, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, 100, 700, 0, 0}; run("platform ahead, train in mid lane", b, 3, 0, 0, sa);
+      float sb[20] = {2, 0, 0, 8.3f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
+      float b2[] = {11, 29, 3.3f, 8.3f, -50, 130, 0, 0, -29, -11, 3.3f, 8.3f, -50, 130, 0, 0}; run("running on a platform", b2, 2, 0, 0, sb);
+      float sc[20] = {2, 0, 0, 39.5f, -130, 1, 1, 10, 250, 200, 122.47f, 1, 0.05f, 87, 0, 0, 99};
+      float b3[] = {11, 29, 3.3f, 8.3f, 96, 276, 0, 0, -29, -11, 3.3f, 8.3f, 96, 276, 0, 0}; run("diving, platform 96 ahead (died f22275)", b3, 2, 0, 0, sc);
+      float sd[20] = {2, 0, 0, 0.2f, 0, 0, 0, 12, 250, 200, 122.47f, 1, 0.05f, 87, 0, 0, 99};
+      float b4[] = {11, 29, 3.3f, 8.3f, 17, 197, 0, 0, -29, -11, 3.3f, 8.3f, 17, 197, 0, 0}; run("landed 17 before platform (too late, dies)", b4, 2, 0, 0, sd);
+      float se[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
+      float b5[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11, 29, 3.3f, 8.3f, 220, 400, 0, 0, -29, -11, 3.3f, 8.3f, 220, 400, 0, 0}; run("roof ends, platform after it", b5, 3, 0, 0, se); }
+    return 0;
+}
