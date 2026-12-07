@@ -1,7 +1,10 @@
 
 #define STEPS 200
-/* sideways offset left to the target lane, by steps remaining (measured: 20 -> 15.8 -> 9.4 -> 3 -> 0) */
-#define LOFF(c) ((c) >= 5 ? 20.0f : (c) == 4 ? 15.8f : (c) == 3 ? 9.4f : (c) == 2 ? 3.0f : 0.0f)
+/* sideways offset left to the target lane, by steps remaining. A lane change covers a fixed stretch of track, not a
+   fixed time: sideways speed is half the forward speed (measured over 150 lane changes at speeds 140..250: 0.49..0.51),
+   the step of the press counts two thirds. At 250 that is 20 -> 15.9 -> 9.6 -> 3.4 -> 0, at 150 seven steps
+   (the fixed five-step table was a step too fast there: second lane change planned too early before a gate, died). */
+#define LOFF(c) ((c) >= nL ? 20.0f : (c) <= 0 ? 0.0f : lof[nL - (c)])
 /* beam: the MAXS best states (by score) of up to GEN successors are kept per step */
 #ifndef MAXS
 #define MAXS 200
@@ -58,7 +61,11 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     int snk = (int)st[18]; float v0n = st[19] > 1 ? st[19] : v0s;
     int canAct = st[11] > 0.5f; int sinceLane = (int)st[16], lastDir = (int)st[17];
     int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS;
+    float lof[8]; int nL;
     float vd = v * dt; int npw = 0, pwS[8], pwL[8]; float pwY[8], pwW[8];
+    { float dL = 0.5f * v * dt, o = 20.0f - 0.66f * dL; if (dL < 3.0f) dL = 3.0f; lof[0] = 20.0f; nL = 1;
+      while (nL < 6 && o > 0.5f) { lof[nL++] = o; o -= dL; }
+      lof[nL++] = 0.0f; for (i = nL; i < 8; i++) lof[i] = 0.0f; }   /* lc runs nL .. 1, the last step stands in the lane (offset 0) */
     if (hdr[1] != 0x5AB07) { for (i = 0; i < HS; i++) hgen[i] = 0; hdr[0] = 0; hdr[1] = 0x5AB07; }
     G = hdr[0];
     for (i = 0; i < STEPS; i++) { lcnt[i] = 0; }
@@ -144,13 +151,13 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 int d = a == 1 ? -1 : 1, nl = t.lane + d;
                 if (t.lc != 0 || nl < 0 || nl > 2) continue;
                 if (!(ahead[i] > 0 || nr > 0 || coinA[i])) continue;
-                t.lane = (signed char)nl; t.lc = 5; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
+                t.lane = (signed char)nl; t.lc = (signed char)nL; t.ldir = (signed char)d; if (!t.air) t.roll = 0;
             } else if (a == 3) {
                 float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
                 if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
-                if (t.y > 20 && t.lc > 0 && t.lc <= 4 && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
+                if (t.y > 20 && t.lc > 0 && t.lc < nL && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
                 t.air = 1; t.vy = v0; t.roll = 0; t.dive = 0; t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
             } else if (a == 4) {
                 if (t.air) {
@@ -173,14 +180,14 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             if (t.lc > 0) t.lc--;
             xb = (t.lane - 1) * 20.0f - t.ldir * LOFF(t.lc);
             xmin = (xa < xb ? xa : xb) - 3; xmax = (xa > xb ? xa : xb) + 3;
-            sl = (t.lc >= 4) ? t.lane - t.ldir : t.lane;   /* which train is under our feet: trains are 8.5 wide each side, lanes 20 apart */
+            sl = (LOFF(t.lc) > 11.5f) ? t.lane - t.ldir : t.lane;   /* which train is under our feet: trains are 8.5 wide each side, lanes 20 apart */
             lx = (sl - 1) * 20.0f;
             yPrev = t.y; wasAir = t.air;
             if (t.air && t.p1) { t.y += CJD(t.p1); t.vy = 0; if (++t.p1 > 13) t.p1 = 0; }
             else if (t.air) { float d2 = jl ? 0.67f * dt : dt; t.y += t.vy * d2 - 0.5f * g * d2 * d2; t.vy -= g * d2; if (t.p0) t.p0--; }   /* jl: the jump starts a third of a step late (measured y 3.0, vy 83 one tick after take-off) */
             yRaw = t.y;
             Sf = 0.2f;
-            if (t.lc == 3 && t.ldir != 0) {   /* over the gap between two lanes: walking is carried across only roof to roof, and nothing can be landed on here */
+            if (t.lc > 0 && LOFF(t.lc) <= 11.5f && LOFF(t.lc + 1) > 11.5f && t.ldir != 0) {   /* over the gap between two lanes: walking is carried across only roof to roof, and nothing can be landed on here */
                 float a1 = sup[i * 3 + t.lane - t.ldir], a2 = sup[i * 3 + t.lane];
                 if (!t.air && a1 >= 20 && a1 <= yPrev + 3.5f && a2 >= 20 && a2 <= yPrev + 3.5f) Sf = a2;
             } else if (sup[i * 3 + sl] >= 20 && sup[i * 3 + sl] <= yPrev + 3.5f) Sf = sup[i * 3 + sl];

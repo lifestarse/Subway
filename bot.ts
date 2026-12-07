@@ -365,7 +365,10 @@ Il2Cpp.perform(() => {
             // runner state for the simulation
             if (!changing || Math.abs(px - tgt * 20) > 21) tgt = cur;
             let lc = 0, ldir = 0;
-            if (changing && Math.abs(px - tgt * 20) > 1) { const off = Math.abs(px - tgt * 20); lc = off > 17.9 ? 5 : off > 12.6 ? 4 : off > 6.2 ? 3 : 2; ldir = tgt * 20 > px ? 1 : -1; }
+            if (changing && Math.abs(px - tgt * 20) > 1) { const off = Math.abs(px - tgt * 20); /* the planner's own table (sideways speed = half the forward speed, the press step counts two thirds): the entry nearest to where we are */
+                const dL = Math.max(3, 0.5 * speed * 0.05), tab = [20]; let o = 20 - 0.66 * 0.5 * speed * 0.05; while (tab.length < 6 && o > 0.5) { tab.push(o); o -= dL; } tab.push(0);
+                const nL = tab.length; let bi = 1; for (let j = 1; j < nL - 1; j++) if (Math.abs(tab[j] - off) < Math.abs(tab[bi] - off)) bi = j;
+                lc = off > (tab[0] + tab[1]) / 2 ? nL : nL - bi; ldir = tgt * 20 > px ? 1 : -1; }
             const canAct = frame - lastAct >= 3;
             stF[0] = tgt + 1; stF[1] = lc; stF[2] = ldir; stF[3] = py; stF[4] = grounded ? 0 : vy; stF[5] = grounded ? 0 : 1; stF[6] = state === "Diving" ? 1 : 0;
             stF[7] = state === "Rolling" ? Math.max(1, Math.floor((36 - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((36 - (frame - rollStart)) / 3)) : 0;
