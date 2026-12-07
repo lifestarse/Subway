@@ -164,7 +164,8 @@ Il2Cpp.perform(() => {
         rpMem.writeByteArray(rpF.buffer.slice(0, Math.max(1, nr) * 16) as ArrayBuffer);
         tSense = Date.now() - now;
     }
-    const coinCache: { [k: string]: { x: number, y: number, z: number, w: number, n?: string } } = {};
+    const coinCache: { [k: string]: { x: number, y: number, z: number, w: number, n?: string, f?: number } } = {};
+    let staleN = 0;
     let pwTrack: { [k: string]: { n: string, l: number, y: number, z: number } } = {};
     const seenNm: any = {}; let probeTick = 0, c0Since = 0;
     let coinZ: { l: number, y: number, z: number }[] = [];
@@ -174,10 +175,14 @@ Il2Cpp.perform(() => {
         for (let i = 0; i < n && coinZ.length < MAXC; i++) {
             const c = arr.get(i), key = c.handle.toString();
             let e = coinCache[key];
-            if (!e || e.z < pz - 5) {
+            // coins are pooled objects: a cached position is only good while it lies inside the box that just returned the
+            // collider, and not for long (seen: whole minutes with no coins at all until the cache was cleared by an origin reset)
+            const stale = !!e && (e.z > pz + range + 10 || Math.abs(e.x) > 33 || e.y < -12 || e.y > 202);
+            if (stale && staleN++ < 30) send({ kind: "cstale", f: frame, n: e.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz) });
+            if (!e || e.z < pz - 5 || stale || frame - (e.f || 0) > 120) {
                 const ce: any = (c.method("get_bounds").invoke() as any).field("m_Center").value;
                 const ent = entOf(c);
-                e = coinCache[key] = { x: ce.field("x").value as number, y: ce.field("y").value as number, z: ce.field("z").value as number, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: ent.n.split("/")[1] };
+                e = coinCache[key] = { f: frame, x: ce.field("x").value as number, y: ce.field("y").value as number, z: ce.field("z").value as number, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: ent.n.split("/")[1] };
                 const k2 = "22 " + ent.n;
                 if (!seenNm[k2]) { seenNm[k2] = 1; const ex: any = (c.method("get_bounds").invoke() as any).field("m_Extents").value; send({ kind: "nm", L: 22, n: ent.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz), hy: r1(ex.field("y").value as number) }); }
             }

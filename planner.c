@@ -105,6 +105,9 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
         (void)cacc;
     }
     { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += cLo[i * 3] + cLo[i * 3 + 1] + cLo[i * 3 + 2] + cHi[i * 3] + cHi[i * 3 + 1] + cHi[i * 3 + 2]; coinA[i] = acc > 0; if (i + 20 < STEPS) { int j = i + 20; acc -= cLo[j * 3] + cLo[j * 3 + 1] + cLo[j * 3 + 2] + cHi[j * 3] + cHi[j * 3 + 1] + cHi[j * 3 + 2]; } } }
+    /* a power-up counts like coins here: lane changes stay allowed on the empty stretch before it. Without this the
+       last moment to turn towards a power-up was the end of the coins before it, however far ahead it lay. */
+    for (k = 0; k < npw; k++) for (i = pwS[k] > 20 ? pwS[k] - 20 : 0; i <= pwS[k] && i < STEPS; i++) coinA[i] = 1;
     for (i = 0; i < STEPS * 3; i++) { rh[i] = 0; rw[i] = -1000; }
     for (k = 0; k < nr; k++) { const float *q = rp + k * 4; int l = (int)q[0]; if (l < 0 || l > 2) continue;
         for (i = 0; i < STEPS; i++) { float te = (float)(i + 1), r1 = q[2] - vd * te, hh; if (r1 - 90 > 2 || r1 < -2) continue;
