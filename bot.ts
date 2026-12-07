@@ -153,7 +153,9 @@ Il2Cpp.perform(() => {
         const open: any = {}, spans: { l: number, z0: number, z1: number }[] = [];
         for (const e of rampParts) {
             const cur = open[e.l];
-            if (cur && e.z0 <= cur.z1 + 30) { if (e.z1 > cur.z1) cur.z1 = e.z1; }
+            /* parts of one ramp overlap; two ramps in a row in one lane stand ~22 apart and must stay two spans
+               (merged into one, the first ramp vanished for the planner: "no way out" in front of a free ramp, died) */
+            if (cur && e.z0 <= cur.z1 + 5) { if (e.z1 > cur.z1) cur.z1 = e.z1; }
             else if (spans.length < MAXR) { open[e.l] = { l: e.l, z0: e.z0, z1: e.z1 }; spans.push(open[e.l]); }
         }
         nr = spans.length;
