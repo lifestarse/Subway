@@ -240,7 +240,7 @@ Il2Cpp.perform(() => {
     let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
     let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
-    let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
+    let fastDiveLog = -9999; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
@@ -364,6 +364,9 @@ Il2Cpp.perform(() => {
             cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, nc) * 16) as ArrayBuffer);
             // runner state for the simulation
             if (!changing || Math.abs(px - tgt * 20) > 21) tgt = cur;
+            // the game's own target lane (LaneStateInfo: int at motor+0x11c, lane units): after a side or corner hit the game turns the
+            // change back to the lane it started from while IsChangingLane stays set, and our own guess kept the old target (died)
+            if (changing) { try { const gl = (motor.handle as NativePointer).add(0x11c).readS32(); if (gl >= -1 && gl <= 1 && gl !== tgt) { send({ kind: "lcfix", f: frame, px: r1(px), was: tgt, now: gl }); tgt = gl; } } catch (e) { } }
             let lc = 0, ldir = 0;
             if (changing && Math.abs(px - tgt * 20) > 1) { const off = Math.abs(px - tgt * 20); /* the planner's own table (sideways speed = half the forward speed, the press step counts two thirds): the entry nearest to where we are */
                 const dL = Math.max(3, 0.5 * speed * 0.05), tab = [20]; let o = 20 - 0.66 * 0.5 * speed * 0.05; while (tab.length < 6 && o > 0.5) { tab.push(o); o -= dL; } tab.push(0);
@@ -372,7 +375,7 @@ Il2Cpp.perform(() => {
             const canAct = frame - lastAct >= 3;
             stF[0] = tgt + 1; stF[1] = lc; stF[2] = ldir; stF[3] = py; stF[4] = grounded ? 0 : vy; stF[5] = grounded ? 0 : 1; stF[6] = state === "Diving" ? 1 : 0;
             stF[7] = state === "Rolling" ? Math.max(1, Math.floor((36 - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((36 - (frame - rollStart)) / 3)) : 0;
-            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = 0.05; stF[13] = 87;   // measured: vy right after the dive step is about -97
+            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = 0.05; stF[13] = 87; try { const ds = Math.abs((motor.method("get_Abilities").invoke() as Il2Cpp.Object).method("get_DiveSpeed").invoke() as number); if (ds > 100 && ds < 1000) { stF[13] = ds; if (frame - fastDiveLog > 600) { fastDiveLog = frame; send({ kind: "fastdive", f: frame, v: r1(ds) }); } } } catch (e) { }   // after a jetpack or pogo the game arms a fast dive (DiveSpeed from the ability, not the config's -90)   // measured: vy right after the dive step is about -97
             // just walked off an edge: the game still accepts a jump for 0.15 s
             // (the game's own IsInForgivingJumpTimebox is also true at the top of a normal jump, so it is tracked here:
             // grounded -> Falling without a jump of ours, at most 6 frames ago)

@@ -170,7 +170,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                     if (t.dive || t.y < 1.5f || t.roll > 0) continue;
                     if (t.y > 70) continue;   /* up where only a pogo stick gets us a dive is not the dive we know: it came down at -317 instead of -87 (planned a landing with it, died) */   /* rolled off a roof end: the game takes no dive until the roll is over (4 presses ignored, died) */   /* works at any fall speed, it only has to come before touchdown */
                     if (!((lowA[i * 3 + t.lane] & 6) || (t.y > 31 && (sup[i * 3 + t.lane] >= 20 || sup[j3 * 3 + t.lane] >= 20)))) continue;
-                    t.dive = 1; t.p1 = 0; t.roll = 12; if (t.vy > -diveV) { t.y += 0.3f * dt * (t.vy + diveV); t.vy = -diveV; } }   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
+                    t.dive = 1; t.p1 = 0; t.roll = 12; if (t.vy > -diveV) t.y += 0.3f * dt * (t.vy + diveV); t.vy = -diveV; }   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
                 else { if (t.roll != 0 || !(lowA[i * 3 + t.lane] & (t.y > 20 ? 10 : 2))) continue; t.roll = 12; }   /* on a roof: also under a gate lintel / tunnel edge */
             }
             if (a) cost = a <= 2 ? 0.30f + 0.0002f * i : 0.08f + 0.0004f * i;
