@@ -101,12 +101,22 @@ Il2Cpp.perform(() => {
     // Near zone: every plan. Far zone: a few times a second, kept in a list (static things do not move; moving
     // trains are carried forward with their measured speed).
     let farList: Ent[] = [], farAt = -999, tSense = 0;
+    let bbadN = 0;
     function take(c: Il2Cpp.Object, pz: number, now: number): Ent | null {
         const e = entOf(c);
         if (e.skip) return null;
         if (e.f < 0 || e.mov || e.z1 < pz - 45 || frame - e.f > (e.z0 - pz < 400 ? 45 : 150)) {
             const zc = (e.z0 + e.z1) / 2, t = (e as any).t || 0, had = e.f > 0;
             readBounds(c, e);
+            // the same read gave garbage for most coins (zeros, 1e28): an obstacle read like that would be invisible until
+            // its next read. The box query has just returned this collider, so its bounds must touch the queried space.
+            let tries = 0;
+            const inQ = () => e.x1 >= -34 && e.x0 <= 34 && e.y1 >= -12 && e.y0 <= 202 && e.z1 >= pz - 60 && e.z0 <= pz + 2700;
+            while (!inQ() && tries < 2) { tries++; readBounds(c, e); }
+            if (tries) {
+                if (bbadN++ < 60) send({ kind: "bbad", f: frame, n: e.n, tries, ok: inQ(), x: [r1(e.x0), r1(e.x1)], y: [r1(e.y0), r1(e.y1)], dz: [r1(e.z0 - pz), r1(e.z1 - pz)] });
+                if (!inQ()) { e.f = -1; return null; }
+            }
             if (e.mov && had && now - t > 20 && now - t < 1500) { const w = (zc - (e.z0 + e.z1) / 2) / ((now - t) / 1000); e.w = Math.max(0, Math.min(600, w)); }
             (e as any).t = now;
         }
