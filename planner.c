@@ -155,6 +155,9 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             } else if (a == 3) {
                 float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
+                /* a jump taken after running off an edge (the game's forgiving window) is a last resort: its end is not
+                   known to the frame (planned for the last step of the window, the game no longer took it, died) */
+                if (t.air) sHit = 1;
                 if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
                 if (t.y > 20 && t.lc > 0 && t.lc < nL && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
