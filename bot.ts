@@ -240,7 +240,7 @@ Il2Cpp.perform(() => {
     let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
     let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
-    let lastDiveF = -999, fjDiffN = 0, flyLcRoof = 40; let fastDiveLog = -9999, flyLcDist = 100, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
+    let gfxH: NativePointer | null = null, gfxTried = false, rollFlag = false, flagRise = -999, rollEnd = -999, rollOddN = 0; let qStaleN = 0; let lastDiveF = -999, fjDiffN = 0, flyLcRoof = 40; let fastDiveLog = -9999, flyLcDist = 100, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
@@ -252,6 +252,9 @@ Il2Cpp.perform(() => {
         const ret = this.method("Update").invoke();
         try {
             const motor = this.field("_motor").value as Il2Cpp.Object;
+            // a press the game refuses is not dropped: it stays armed for 0.5 s (controller +0x30 action, +0x34 timer) and fires on the first
+            // frame it becomes legal, an action no plan contains. Whatever is still waiting two frames after we sent it is taken back.
+            try { const qh = (this.handle as NativePointer).add(0x30), q = qh.readS32(); if (q >= 1 && q <= 4 && frame - lastAct >= 2) { qh.writeS32(0); if (qStaleN++ < 200) send({ kind: "qstale", f: frame, q, age: frame - lastAct }); } } catch (e) { }
             if (motor.isNull()) return ret;
             const stObj = motor.method("get_CurrentState").invoke() as Il2Cpp.Object;
             const state = stObj.isNull() ? "none" : stObj.class.name.replace("State", "");
@@ -272,6 +275,14 @@ Il2Cpp.perform(() => {
             // the game shifts the whole world back to z = 0 now and then (floating origin): everything cached is stale then
             if (pz < lastPz - 200 || pz > lastPz + 2000) { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; send({ kind: "origin", f: frame, from: r1(lastPz), to: r1(pz) }); }
             lastPx = px; lastPy = py; lastPz = pz;
+            // the roll clock is the game's own flag (graphics controller +0x1f0, IsRolling): set when the roll clip is triggered, cleared by its
+            // RollFinished event 33-34 frames later. A jump moves the event to 9-12 frames after the jump (sneakers 12-15), a lane change on
+            // the ground to 2-5 after it; while the flag is set a new Down starts no clip, so that roll dies with the pending event.
+            if (!gfxTried) { gfxTried = true; try { for (const o of Il2Cpp.gc.choose(findClass("SYBO.Subway.CharacterGraphicsController"))) { if ((o.handle as NativePointer).add(0xb8).readPointer().equals(motor.handle as NativePointer)) { gfxH = o.handle as NativePointer; break; } } } catch (e) { } send({ kind: "gfx", f: frame, ok: !!gfxH }); }
+            if (gfxH) { const fl = gfxH.add(0x1f0).readU8() !== 0;
+                if (fl && !rollFlag) { flagRise = frame; rollEnd = frame + 34; }
+                if (!fl && rollFlag) { if (Math.abs(frame - rollEnd) > 2 && rollOddN++ < 60) send({ kind: "rollend", f: frame, exp: rollEnd, age: frame - flagRise, st: state }); }
+                rollFlag = fl; }
             if ((state === "Rolling" || state === "Diving") && prevState !== "Rolling" && prevState !== "Diving") rollStart = frame;
             // a sneakers jump keeps its curve even when the power-up runs out in mid-air or in the two frames between our
             // jump press and the take-off (then it was taken for a pogo launch: no dive allowed, died under a tunnel roof)
@@ -347,13 +358,12 @@ Il2Cpp.perform(() => {
             if (grounded) takeoffY = py;
             // in a jump the speed follows from the height gained (energy), which is exact from the first frame on;
             // the motor's value lags right after take-off
-            if (!grounded && (state === "Jumping" || (state === "CustomJumping" && sneakJump))) {
+            if (!grounded && state === "CustomJumping" && sneakJump) {   // a plain jump takes the motor's own Velocity.y: it is the exact integrator state (the game steps speed, then position, every frame)
                 const v0j = Math.sqrt(2 * 200 * (state === "CustomJumping" ? 37.5 : 20)), e2 = v0j * v0j - 400 * (py - takeoffY);
                 vy = (py >= lastPyPlan - 0.05 ? 1 : -1) * Math.sqrt(Math.max(0, e2));
                 // near the top the height says little about the speed (the real peak is ~0.7 below the nominal one, the
                 // formula then still reports +17 at the apex: a plan built on that came down later than the character did
                 // and died at a train front). There the speed is taken from the height change since the last tick.
-                if (state === "Jumping" && py - takeoffY > 12 && frame - lastTickF === 3) vy = Math.max(-60, Math.min(vy > 0 ? vy : 60, vyMeas));
             }
             lastTickF = frame;
             lastPyPlan = py;
@@ -392,8 +402,10 @@ Il2Cpp.perform(() => {
                 lc = off > (tab[0] + tab[1]) / 2 ? nL : nL - bi; ldir = tgt * 20 > px ? 1 : -1; }
             const canAct = frame - lastAct >= 3;
             stF[0] = tgt + 1; stF[1] = lc; stF[2] = ldir; stF[3] = py; stF[4] = grounded ? 0 : vy; stF[5] = grounded ? 0 : 1; stF[6] = state === "Diving" ? 1 : 0;
-            stF[7] = state === "Rolling" ? Math.max(1, Math.floor((36 - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((36 - (frame - rollStart)) / 3)) : frame - lastDiveF < 45 ? -Math.ceil((45 - (frame - lastDiveF)) / 3) : 0;   // a roll cut short by a jump: its clip still runs out on the first press's clock and ends a roll started meanwhile (second roll lasted 12 frames, died at the bar)
-            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = 0.05; stF[13] = 87; try { const ds = Math.abs((motor.method("get_Abilities").invoke() as Il2Cpp.Object).method("get_DiveSpeed").invoke() as number); if (ds > 100 && ds < 1000) { stF[13] = ds; if (frame - fastDiveLog > 600) { fastDiveLog = frame; send({ kind: "fastdive", f: frame, v: r1(ds) }); } } } catch (e) { }   // after a jetpack or pogo the game arms a fast dive (DiveSpeed from the ability, not the config's -90)   // measured: vy right after the dive step is about -97
+            if (gfxH) { const left = rollEnd - frame;
+                stF[7] = !rollFlag ? (state === "Rolling" ? 1 : 0) : state === "Rolling" ? Math.max(1, Math.floor(left / 3)) : state === "Diving" ? Math.max(1, Math.floor(left / 3)) : -Math.max(1, Math.ceil((left + 1) / 3)); }
+            else stF[7] = state === "Rolling" ? Math.max(1, Math.floor((36 - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((36 - (frame - rollStart)) / 3)) : 0;
+            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = 0.05; stF[13] = 90; try { const ds = Math.abs((motor.method("get_Abilities").invoke() as Il2Cpp.Object).method("get_DiveSpeed").invoke() as number); if (ds > 50 && ds < 1000) stF[13] = ds; if (ds > 100 && ds < 1000) { if (frame - fastDiveLog > 600) { fastDiveLog = frame; send({ kind: "fastdive", f: frame, v: r1(ds) }); } } } catch (e) { }   // after a jetpack or pogo the game arms a fast dive (DiveSpeed from the ability, not the config's -90)   // measured: vy right after the dive step is about -97
             // just walked off an edge: the game still accepts a jump for 0.15 s
             // (the game's own IsInForgivingJumpTimebox is also true at the top of a normal jump, so it is tracked here:
             // grounded -> Falling without a jump of ours, at most 6 frames ago)
@@ -440,7 +452,7 @@ Il2Cpp.perform(() => {
             const launch = state === "CustomJumping" && !sneakJump;
             if (a > 0 && canAct && state !== "Flying" && !(launch && a >= 3)) {
                 this.method("OnInputAction").invoke(ACT[AN[a]]); lastAct = frame; if (a <= 2) { lastLane = frame; lastDirA = a; }
-                if (AN[a] === "D" && frame - lastDiveF >= 45) lastDiveF = frame;
+                if (rollFlag) { if (AN[a] === "U") { const e = frame + (sneakers ? 16 : 13); rollEnd = frame - flagRise < 9 ? Math.max(rollEnd, e) : e; } else if (a <= 2 && grounded && state === "Rolling" && !changing) rollEnd = frame + 6; }
                 if (a === 1) tgt = Math.max(-1, tgt - 1); else if (a === 2) tgt = Math.min(1, tgt + 1);
                 send({ kind: "act", f: frame, a: AN[a], why: "plan" + planStr, z: r1(pz), s: line });
             }
