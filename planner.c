@@ -50,7 +50,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     unsigned char *coinA = endA + STEPS * 3;
     float *rh = (float *)(coinA + STEPS + 8 - ((STEPS) & 7)), *rw = rh + STEPS * 3;
     float *pf = rw + STEPS * 3;
-    float *cY = pf + STEPS * 3, *cX = cY + STEPS * 3;            /* mean height and sideways position of the coins in a (step, lane) cell; cLo = their number */                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
+    float *cY = pf + STEPS * 3, *cX = cY + STEPS * 3, *supR = cX + STEPS * 3;   /* supR: roof under the lane at any point of the step, no margins */            /* mean height and sideways position of the coins in a (step, lane) cell; cLo = their number */                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
     float v = st[8], g = st[9], v0s = st[10], dt = st[12], diveV = st[13];
     /* st[18]: steps the super sneakers still last (0 = not known / not worn), st[19]: the normal take-off speed. A jump
        planned for after they run out is a normal jump (jumped onto a roof counting on a second high jump, the sneakers
@@ -87,7 +87,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     }
     for (i = 0; i < STEPS * 3; i++) if (cLo[i] > 1) { cY[i] /= cLo[i]; cX[i] /= cLo[i]; }
     for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) {
-        float lx = (k - 1) * 20.0f, sv = 0, pv = 0, te = (float)(i + 1); int kk; unsigned char hb = 0;
+        float lx = (k - 1) * 20.0f, sv = 0, pv = 0, sr = 0, te = (float)(i + 1); int kk; unsigned char hb = 0;
         for (kk = 0; kk < lcnt[i]; kk++) {
             const float *q = bx + list[i * LCAP + kk] * 8; float ab = (v + q[6]) * dt;
             if (!(q[0] < lx + 3 && q[1] > lx - 3)) continue;
@@ -97,9 +97,10 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             if (q[2] >= 4 && q[2] < 20) hb |= 2;            /* bar: can be rolled under */
             if (q[3] > 31 && q[2] < 60) hb |= 8;            /* sticks up above roof level */
             if (q[3] >= 20 && q[3] <= 31 && q[2] < 4) hb |= 16;   /* train front: a high (power-up) jump can land on it */
-            if (q[3] >= 20 && q[3] < 60 && q[2] < 4 && q[4] - ab * te <= -5 && q[5] - ab * te >= 4 && q[3] > sv) sv = q[3];   /* with a margin at both ends */
+            if (q[3] >= 20 && q[3] < 60 && q[2] < 4 && q[4] - ab * te <= -5 && q[5] - ab * te >= 4 && q[3] > sv) sv = q[3];
+            if (q[3] >= 20 && q[3] < 60 && q[2] < 4 && q[4] - ab * te <= 2 && q[5] - ab * (te - 1) >= -2 && q[3] > sr) sr = q[3];   /* with a margin at both ends */
         }
-        sup[i * 3 + k] = sv; pf[i * 3 + k] = pv; hasB[i * 3 + k] = hb;
+        sup[i * 3 + k] = sv; supR[i * 3 + k] = sr; pf[i * 3 + k] = pv; hasB[i * 3 + k] = hb;
     }
     for (k = 0; k < 3; k++) {
         int cacc = 0;
@@ -196,6 +197,10 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
                 /* same at the other end: coming down within two steps behind the front of a roof. A frame hitch
                    moved the touchdown in front of the train (fell 2 short of its front after a sneakers jump, died) */
                 if (Sf >= 20 && wasAir && i >= 2 && sup[(i - 2) * 3 + sl] < 20) sHit = 1; }
+            /* coming down through roof height over the last bit of a roof that the model does not count as support: the game
+               may still catch us there. That stops the fall and leaves the runner rolling off the end with no dive
+               (dived past a roof end to roll under a bar, touched the last 4 units, fell slowly into the bar, died) */
+            if (wasAir && t.air && sup[i * 3 + sl] < 20 && supR[i * 3 + sl] >= 20 && yPrev >= supR[i * 3 + sl] - 0.3f && t.y < supR[i * 3 + sl]) sHit = 1;
             lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
             hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.air) ? 5.0f : 14.0f)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
             for (kk = 0; kk < lcnt[i] && !dead; kk++) {
