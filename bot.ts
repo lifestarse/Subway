@@ -175,7 +175,7 @@ Il2Cpp.perform(() => {
         tSense = Date.now() - now;
     }
     const coinCache: { [k: string]: { x: number, y: number, z: number, w: number, n?: string, f?: number } } = {};
-    let staleN = 0, cposN = 0, cposBad = 0, offLaneN = 0;
+    let staleN = 0, cposN = 0, cposBad = 0, offLaneN = 0, csSeen = 0, csGot = 0, csX = 0, csY = 0, csAt = 0, csMissN = 0;
     let pwTrack: { [k: string]: { n: string, l: number, y: number, z: number } } = {};
     const seenNm: any = {}; let probeTick = 0, c0Since = 0;
     let coinZ: { l: number, y: number, z: number, x: number }[] = [];
@@ -349,6 +349,14 @@ Il2Cpp.perform(() => {
             if (coinTick++ % 6 === 0) senseCoins(pz, Math.min(range, 1200));
             const tB = Date.now();
             nc = 0;
+            // every coin we pass: was the runner where the coin was? Summed up twice a minute, with a sample of the misses
+            for (const c of coinZ) {
+                if (c.l >= 8 || (c as any).done || c.z - pz > 6) continue;
+                (c as any).done = 1; csSeen++;
+                const okX = Math.abs(px - c.x) < 7, okY = c.y - py > -4 && c.y - py < 13;
+                if (okX && okY) csGot++; else { if (!okX) csX++; else csY++; if (csMissN++ < 60 || csMissN % 25 === 0) send({ kind: "cmiss", f: frame, c: [r1(c.x), r1(c.y)], p: [r1(px), r1(py)], s: prevLine.slice(0, 150) }); }
+            }
+            if (frame - csAt >= 1800) { send({ kind: "coinstat", f: frame, seen: csSeen, got: csGot, missX: csX, missY: csY }); csAt = frame; csSeen = csGot = csX = csY = 0; }
             for (const k in pwTrack) { const p = pwTrack[k]; if (p.z <= pz) { const pl = Math.max(0, Math.min(2, Math.round(px / 20) + 1)); send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), got: pl === p.l && Math.abs(py + 7 - p.y) < 12 }); delete pwTrack[k]; } }
             for (const c of coinZ) { if (c.z - pz < 3) continue; cnF[nc * 4] = c.l; cnF[nc * 4 + 1] = c.y; cnF[nc * 4 + 2] = c.z - pz; cnF[nc * 4 + 3] = c.x; nc++; }
             cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, nc) * 16) as ArrayBuffer);

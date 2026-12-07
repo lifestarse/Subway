@@ -240,7 +240,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
             t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? 0.6f : 0.0f);
             for (kk = 0; kk < npw; kk++) if ((pwS[kk] == i || pwS[kk] + 1 == i) && pwL[kk] == sl && t.y + 7.0f - pwY[kk] < 12.0f && pwY[kk] - t.y - 7.0f < 12.0f) t.score += pwW[kk];
             { float ya = (yPrev < t.y ? yPrev : t.y) - 3.0f, yb2 = (yPrev > t.y ? yPrev : t.y) + 12.0f;   /* body 9 tall plus the coin's own size */
-              for (kk = 0; kk < 3; kk++) { int ci = i * 3 + kk; if (cLo[ci] && cX[ci] > xmin - 4 && cX[ci] < xmax + 4 && cY[ci] > ya && cY[ci] < yb2) t.score += 0.15f * cLo[ci]; } }
+              for (kk = 0; kk < 3; kk++) { int ci = i * 3 + kk; if (cLo[ci] && cX[ci] > xmin - 4 && cX[ci] < xmax + 4 && cY[ci] > ya && cY[ci] < yb2) t.score += 0.8f * cLo[ci]   /* a line of coins (0.7 a step) outweighs the roof bonus (0.6 a step): the goal is coins */; } }
             /* after a roll the character stands for a moment before the next one can start: a second roll chained onto
                the first left it upright for a frame under a bar (died twice). Negative = steps of that pause left. */
             if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -2; } else if (t.roll < 0) t.roll++;
