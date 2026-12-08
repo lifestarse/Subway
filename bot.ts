@@ -58,8 +58,10 @@ Il2Cpp.perform(() => {
     } catch (e) { cm = new CModule(PLANNER_C); planFn = new NativeFunction(cm.plan, "int", SIG); how = "tcc (" + ("" + e).slice(0, 60) + "), selftest " + selfTest(planFn); }
     (globalThis as any).__plannerModule = cm;   // must stay referenced: a collected CModule unmaps its code
     const MAXB = 700, MAXC = 500, MAXR = 24;
+    const snaps: any[] = []; let foN = 0, foAt = -999;
     const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work;
-    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(20);
+    const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2, cextN = 0, coinHalfW = 0;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
+    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(24);
     send({ kind: "planner", how });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
@@ -190,7 +192,8 @@ Il2Cpp.perform(() => {
             const stale = !!e && (e.z > pz + range + 10 || Math.abs(e.x) > 33 || e.y < -12 || e.y > 202);
             if (stale && staleN++ < 30) send({ kind: "cstale", f: frame, n: e.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz) });
             if (!e || e.z < pz - 5 || stale || frame - (e.f || 0) > 120) {
-                const ce: any = (c.method("get_bounds").invoke() as any).field("m_Center").value;
+                const bnd: any = c.method("get_bounds").invoke(); const ce: any = bnd.field("m_Center").value;
+                if (cextN < 40) { try { const ex: any = bnd.field("m_Extents").value; const hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number; if (hx > 0.2 && hx < 8) { cextN++; if (hx > coinHalfW) coinHalfW = hx; if (cextN <= 6 || cextN === 40) send({ kind: "cext", f: frame, h: [r1(hx), r1(hy), r1(hz)], max: r1(coinHalfW) }); } } catch (e) { cextN = 99; send({ kind: "cext", err: ("" + e).slice(0, 120) }); } }
                 const ent = entOf(c);
                 // the bounds of a coin fresh from the pool are often not set yet (seen: x 0 y 0, x -1001233, 7e28): then the
                 // transform is asked, and a coin whose place is still unknown is left for the next look instead of being remembered wrong
@@ -384,7 +387,7 @@ Il2Cpp.perform(() => {
                 if (c.l >= 8 || (c as any).done || c.z - pz > 6) continue;
                 (c as any).done = 1; csSeen++;
                 const okX = Math.abs(px - c.x) < 7, okY = c.y - py > -4 && c.y - py < 13;
-                if (okX && okY) csGot++; else { if (!okX) csX++; else csY++; if (csMissN++ < 60 || csMissN % 25 === 0) send({ kind: "cmiss", f: frame, c: [r1(c.x), r1(c.y)], p: [r1(px), r1(py)], s: prevLine.slice(0, 150) }); }
+                if (okX && okY) csGot++; else { if (!okX) csX++; else csY++; if (okX && py - c.y > 8 && foN < 14 && frame - foAt > 90 && snaps.length >= 13) { foN++; foAt = frame; send({ kind: "flyover", f: frame, c: [r1(c.x), r1(c.y)], p: [r1(px), r1(py)], s: prevLine.slice(0, 200), snaps: [snaps[snaps.length - 13], snaps[snaps.length - 7], snaps[snaps.length - 3]] }); }   /* flew over a coin in our own lane: the planner inputs of 0.65, 0.35 and 0.15 s earlier, to replay offline why it did not come down */ if (csMissN++ < 60 || csMissN % 25 === 0) send({ kind: "cmiss", f: frame, c: [r1(c.x), r1(c.y)], p: [r1(px), r1(py)], s: prevLine.slice(0, 150) }); }
             }
             if (frame - csAt >= 1800) { send({ kind: "coinstat", f: frame, seen: csSeen, got: csGot, missX: csX, missY: csY }); csAt = frame; csSeen = csGot = csX = csY = 0; }
             for (const k in pwTrack) { const p = pwTrack[k]; if (p.z <= pz) { const pl = Math.max(0, Math.min(2, Math.round(px / 20) + 1)); send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), got: pl === p.l && Math.abs(py + 7 - p.y) < 12 }); delete pwTrack[k]; } }
@@ -429,9 +432,17 @@ Il2Cpp.perform(() => {
                 else if (pT <= 13) { stF[15] = Math.max(k + 1, pT); stF[4] = 0; }
                 else { stF[15] = 0; stF[4] = Math.min(0, vyMeasT); }
             }
+            stF[20] = NOPICK ? 1 : 0;
+            // turning a lane change back: allowed by the game after config.MinimumTravelBeforeAllowingLaneChange of forward travel (motor+0x118 counts it)
+            if (minTravel === -2) { minTravel = -1; try { const v = motor.handle.add(0xa8).readPointer().add(0x44).readFloat(); if (v >= 0 && v < 500) minTravel = v; } catch (e) { } send({ kind: "mintravel", v: minTravel }); }
+            stF[23] = coinHalfW > 0 ? coinHalfW + 2.0 + 0.7 : 0;   // coin collider half-width + runner radius + margin
+            stF[21] = minTravel; stF[22] = 0; if (changing) { try { const tv = motor.handle.add(0x118).readFloat(); if (tv >= 0 && tv < 5000) stF[22] = tv; } catch (e) { } }
             stMem.writeByteArray(stF.buffer as ArrayBuffer);
             stage = "plan";
-            const a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number;
+            snaps.push({ f: frame, st: Array.from(stF), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1), cn: Array.from(cnF.subarray(0, nc * 4)).map(r1) }); if (snaps.length > 14) snaps.shift();
+            let a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number;
+            // no-pickups mode: a pickup counts as a crash only while a route without one exists. When every such route ends, plan again with pickups as a heavy cost instead: a real crash is worse than a coin, but the fewest pickups still win
+            if (NOPICK && outMem.add(4).readS32() < 60) {   /* under 3 s: a pickup that only becomes unavoidable further out is left for later plans */ const a1 = outMem.add(4).readS32(); stF[20] = 2; stMem.writeByteArray(stF.buffer as ArrayBuffer); a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number; noPickFall++; if (noPickFall % 20 === 1) { const cs: string[] = []; for (let k = 0; k < nc && cs.length < 12; k++) if (cnF[k * 4 + 2] < 0.05 * speed * (a1 + 3)) cs.push(cnF[k * 4] + ":" + r1(cnF[k * 4 + 3]) + "/" + r1(cnF[k * 4 + 1]) + "/" + r1(cnF[k * 4 + 2])); send({ kind: "nopickfall", f: frame, n: noPickFall, strictAlive: a1, x: r1(px), y: r1(py), st: state, coins: cs }); } }
             // steps of the chosen plan that have no safety step before an obstacle (0 = the plan keeps its slack everywhere)
             const tight = outMem.add(268).readS32(); const mode = tight > 0 ? " T" + tight : "";
             const tC = Date.now(); msS += tSense; msC += tB - tA; msP += tC - tB;

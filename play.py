@@ -13,7 +13,9 @@ def tap(x, y): su("input tap %d %d" % (x, y))
 dev = frida.get_device_manager().add_remote_device("127.0.0.1:27042")
 pid = next(p.pid for p in dev.enumerate_processes() if "subway" in p.name.lower())
 s = dev.attach(pid)
-sc = s.create_script(open(D + "bot.js").read())
+src = open(D + "bot.js").read()
+if "--no-pickups" in sys.argv: assert '"NOPICK=0"' in src; src = src.replace('"NOPICK=0"', '"NOPICK=1"')   # mode: a coin, power-up or token counts as a crash
+sc = s.create_script(src)
 f = open(D + "bot.jsonl", "w")
 st = {"last_tick": time.time(), "death": 0, "runs": 0, "best": 0, "z": 0}
 def on(m, d):

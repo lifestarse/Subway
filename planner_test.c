@@ -11,8 +11,27 @@ static void run(const char *name, float *bx, int nb, float *rp, int nr, float *s
     for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
     printf("\n");
 }
+static void runc(const char *name, float *bx, int nb, float *cn, int nc, float *st) {
+    int *out = (int *)work; int i;
+    plan(bx, nb, 0, 0, cn, nc, st, work);
+    printf("%-34s act=%c alive=%d states=%d score=%.1f  plan:", name, AN[out[0]], out[1], out[2], out[4] / 10.0);
+    for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
+    printf("\n");
+}
 int main() {
     work = calloc(1, 2 << 20);
+    { /* no-pickups mode: a row of coins in our lane, a far wall so the world is known */
+      float sa[24] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99}; float cn[20 * 4]; int i;
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 900, 1000, 0, 0};
+      for (i = 0; i < 20; i++) { cn[i * 4] = 1; cn[i * 4 + 1] = 3; cn[i * 4 + 2] = 100 + i * 15; cn[i * 4 + 3] = 0; }
+      runc("coins in own lane, normal mode", b, 1, cn, 20, sa);
+      sa[20] = 1; runc("coins in own lane, NO PICKUPS", b, 1, cn, 20, sa);
+      for (i = 0; i < 20; i++) { cn[i * 4] = i % 3; cn[i * 4 + 3] = (i % 3 - 1) * 20.0f; cn[i * 4 + 2] = 150 + (i / 3) * 3; }
+      runc("coins across all lanes, NO PICKUPS", b, 1, cn, 20, sa);
+      sa[20] = 2; runc("same, pickups as a cost (fallback)", b, 1, cn, 20, sa);
+      /* coins along all three lanes at running height (too long to jump), open track: only the line between two lanes is free */
+      { float c2[60 * 4]; int n2 = 0, l; for (l = 0; l < 3; l++) for (i = 0; i < 20; i++) { c2[n2 * 4] = l; c2[n2 * 4 + 1] = 3; c2[n2 * 4 + 2] = 150 + i * 15; c2[n2 * 4 + 3] = (l - 1) * 20.0f; n2++; }
+        sa[20] = 1; sa[8] = 150; runc("coin rows in all lanes, NO PICKUPS (between lanes)", b, 1, c2, 60, sa); sa[21] = -1; runc("same, turning back not allowed", b, 1, c2, 60, sa); } }
     /* lane lc ldir y vy air dive roll speed grav v0 canAct dt */
     float st[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
     { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 300, 302, 0, 0}; run("jump blocker @300", b, 1, 0, 0, st); }
