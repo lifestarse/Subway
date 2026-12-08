@@ -59,7 +59,8 @@ Il2Cpp.perform(() => {
     (globalThis as any).__plannerModule = cm;   // must stay referenced: a collected CModule unmaps its code
     const MAXB = 700, MAXC = 500, MAXR = 24;
     const snaps: any[] = []; let foN = 0, foAt = -999;
-    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work;
+    const cinF = new Float32Array(130), curveCache: { [k: string]: Float32Array } = {}; let cjPend: any = null, cjChkN = 0, cjBadN = 0, ceilN = 0;
+    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
     const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2, cextN = 0, coinHalfW = 0;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
     const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(24);
     send({ kind: "planner", how });
@@ -245,6 +246,9 @@ Il2Cpp.perform(() => {
     let stage = "", msS = 0, msC = 0, msP = 0, prevPy = 0, prevT = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, vyMeasT = 0, lastTickF = -9, offEdgeAt = -99, takeoffY = 0.2, lastPyPlan = 0;
     let gfxH: NativePointer | null = null, gfxTried = false, rollFlag = false, flagRise = -999, rollEnd = -999, rollOddN = 0; let qStaleN = 0; let lastDiveF = -999, fjDiffN = 0, flyLcRoof = 40; let fastDiveLog = -9999, flyLcDist = 100, flyLcAt = -1, flyLcZ = 0; let flyHold = -99, sjF = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
     const hist: string[] = [];
+    // hoverboard as a last resort: the game's own double-tap handler, called when the planner sees no way out
+    let lastKill = -9999, boardOn = false, boardAt = -9999, boardTry = -9999, boardDeaths = 0, pec: any = null, pecTried = -9999;
+    const findPec = () => { const t0 = Date.now(); try { const arr = Il2Cpp.gc.choose(findClass("SYBO.Subway.PowerupEventController")); pec = arr.length ? arr[0] : null; send({ kind: "pec", f: frame, found: arr.length, ms: Date.now() - t0 }); } catch (e) { send({ kind: "err", e: "pec " + ("" + e).slice(0, 200) }); } };
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
     // 60 times a second) and the game crashed inside frida-agent at the end of a run (seen twice).
@@ -432,12 +436,48 @@ Il2Cpp.perform(() => {
                 else if (pT <= 13) { stF[15] = Math.max(k + 1, pT); stF[4] = 0; }
                 else { stF[15] = 0; stF[4] = Math.min(0, vyMeasT); }
             }
+            // the jump in progress as the game itself runs it: CustomJumping (super-sneakers jump, pogo stick) moves along an AnimationCurve,
+            // y = min(startY + curve(elapsed / duration) * height, maxY), and only after the curve ends does gravity take over. Read from the
+            // state object (motor+0x1a8) and handed to the planner as heights per step. The fitted sneakers table and plain gravity were wrong
+            // whenever the curve did not start from the ground: sneakers picked up in the middle of a jump (model 101, game 325), any pogo launch
+            if (cjPend && frame >= cjPend.f) { if (cjChkN++ % 4 === 0) send({ kind: "cjchk", f: frame, pred: r1(cjPend.y), act: r1(py), err: r1(py - cjPend.y) }); cjPend = null; }
+            cinF[0] = 0;
+            if (!grounded && state === "CustomJumping") {
+                try {
+                    const so = (motor.handle as NativePointer).add(0x1a8).readPointer();
+                    const cvP = so.add(0x20).readPointer(), H = so.add(0x2c).readFloat(), el = so.add(0x40).readFloat(), T = so.add(0x44).readFloat(), y0 = so.add(0x48).readFloat(), yMax = so.add(0x50).readFloat();
+                    if (!cvP.isNull() && T > 0.05 && T < 10 && el >= 0 && Math.abs(H) < 1000) {
+                        const key = cvP.toString(); let C = curveCache[key];
+                        if (!C) { C = new Float32Array(65); const co = new Il2Cpp.Object(cvP); for (let k = 0; k <= 64; k++) C[k] = co.method("Evaluate").invoke(k / 64) as number; curveCache[key] = C; send({ kind: "curve", f: frame, st: state, sneak: sneakJump, T: Math.round(T * 1000) / 1000, H: r1(H), y0: r1(y0), yMax: r1(yMax), el: Math.round(el * 1000) / 1000, py: r1(py), c: Array.from(C).filter((_, k) => k % 8 === 0).map(x => Math.round(x * 1000) / 1000) }); }
+                        const ev = (p: number) => { if (p <= 0) return C[0]; if (p >= 1) return C[64]; const x = p * 64, k = Math.floor(x); return C[k] + (C[k + 1] - C[k]) * (x - k); };
+                        const cap = yMax > y0 + 1 ? yMax : 1e9, yAt = (tt: number) => Math.min(y0 + ev(tt / T) * H, cap), dF = 1 / 60;
+                        if (Math.abs(yAt(el) - py) < 4) {
+                            let K = 0; for (let i = 0; i < 60; i++) { const tt = Math.min(el + 3 * (i + 1) * dF, T); cinF[1 + i] = yAt(tt); cinF[65 + i] = (yAt(tt) - yAt(tt - dF)) / dF; K = i + 1; if (tt >= T) break; }
+                            /* a ceiling over the jump (tunnel roof, bridge): the game stops the rise there and keeps maxY under it for the rest of the curve
+                               (peaked at 60.8 under a roof at 70: the planner flew on to 69.4, hit the roof and called the board for nothing). Only when the
+                               head comes up to it from below; a roof met at the front is a real crash and stays one */
+                            let ceilHit = 0;
+                            { let capR = 1e9, yP = py; for (let i = 0; i < K; i++) { const zi = speed * dF * 3 * (i + 1); let c = 1e9;
+                                for (let k = 0; k < nb; k++) { const o = k * 8; if (bxF[o + 2] > py + 3 && bxF[o] < px + 2 && bxF[o + 1] > px - 2 && bxF[o + 4] <= zi && bxF[o + 5] >= zi && bxF[o + 2] < c) c = bxF[o + 2]; }
+                                if (capR > 1e8 && c < 1e8 && yP + 9.2 <= c + 0.5 && cinF[1 + i] + 9.2 >= c - 0.5) {   /* >=: once the game has clamped, its maxY already holds the runner at the ceiling (60.8 + 9.2 = 70): that is still the ceiling case (missed it, board called for nothing) */ capR = c - 9.2; ceilHit = c; }
+                                if (cinF[1 + i] > capR) { cinF[1 + i] = capR; cinF[65 + i] = 0; }
+                                yP = cinF[1 + i]; } }
+                            /* the planner keeps 14 over the feet free (the body plus a margin); held at maxY the real body (9.2) just fits: lift that ceiling for it by the difference */
+                            if (ceilHit) { let ch = 0; for (let k = 0; k < nb; k++) { const o = k * 8; if (bxF[o + 2] === ceilHit) {   /* every lane under it: a lane change under the roof keeps the clamp (seen) */ bxF[o + 2] = ceilHit + 4.9; ch++; } } if (ch) bxMem.writeByteArray(bxF.buffer.slice(0, Math.max(1, nb) * 32) as ArrayBuffer); if (ceilN++ < 20) send({ kind: "ceil", f: frame, y: r1(ceilHit), boxes: ch, py: r1(py) }); }
+                            cinF[0] = K; stF[15] = 0; vy = (yAt(el) - yAt(el - dF)) / dF; stF[4] = vy;
+                            if (K >= 3 && !cjPend) cjPend = { f: frame + 9, y: cinF[3] };
+                        } else if (cjBadN++ < 30) send({ kind: "cjbad", f: frame, py: r1(py), model: r1(yAt(el)), el: Math.round(el * 1000) / 1000, T, H: r1(H), y0: r1(y0) });
+                    }
+                } catch (e) { if (cjBadN++ < 30) send({ kind: "err", e: "curve " + ("" + e).slice(0, 200) }); }
+            }
+            cinMem.writeByteArray(cinF.buffer as ArrayBuffer);
             stF[20] = NOPICK ? 1 : 0;
             // turning a lane change back: allowed by the game after config.MinimumTravelBeforeAllowingLaneChange of forward travel (motor+0x118 counts it)
             if (minTravel === -2) { minTravel = -1; try { const v = motor.handle.add(0xa8).readPointer().add(0x44).readFloat(); if (v >= 0 && v < 500) minTravel = v; } catch (e) { } send({ kind: "mintravel", v: minTravel }); }
             stF[23] = coinHalfW > 0 ? coinHalfW + 2.0 + 0.7 : 0;   // coin collider half-width + runner radius + margin
             stF[21] = minTravel; stF[22] = 0; if (changing) { try { const tv = motor.handle.add(0x118).readFloat(); if (tv >= 0 && tv < 5000) stF[22] = tv; } catch (e) { } }
             stMem.writeByteArray(stF.buffer as ArrayBuffer);
+            if (!pec && frame - pecTried > 600) { pecTried = frame; findPec(); }   /* looked up ahead of time: the heap scan is too slow for the moment it is needed */
             stage = "plan";
             snaps.push({ f: frame, st: Array.from(stF), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1), cn: Array.from(cnF.subarray(0, nc * 4)).map(r1) }); if (snaps.length > 14) snaps.shift();
             let a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number;
@@ -456,6 +496,8 @@ Il2Cpp.perform(() => {
             // the plan was fine a moment ago and now there is no way out: the world or the physics differ from the model
             if (prevAlive >= 200 && alive < 60) { const rs: string[] = []; for (let k = 0; k < nr; k++) rs.push("ramp lane" + (rpF[k * 4] - 1) + " z" + r1(rpF[k * 4 + 1]) + ".." + r1(rpF[k * 4 + 2])); send({ kind: "surprise", f: frame, z: r1(pz), dz: 0, was: prevLine, now: line, before: fmtBoxes(prevBx, prevNb), after: fmtBoxes(bxF, nb), ramps: rs, st: Array.from(stF), stPrev: prevSt.slice(), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), bxPrev: Array.from(prevBx.subarray(0, prevNb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1) }); }
             if (prevAlive >= 200 && alive >= 60 && alive < 200) { const dzD = alive * 0.05 * speed, tmp = new Float32Array(40 * 8); let nt = 0; for (let k = 0; k < nb && nt < 40; k++) { const z0 = bxF[k * 8 + 4] - bxF[k * 8 + 6] * alive * 0.05, z1 = bxF[k * 8 + 5] - bxF[k * 8 + 6] * alive * 0.05; if (z1 > dzD - 250 && z0 < dzD + 150) { tmp.set(bxF.subarray(k * 8, k * 8 + 8), nt * 8); nt++; } } send({ kind: "doom", f: frame, z: r1(pz), dz: r1(dzD), was: prevLine, now: line, boxes: fmtBoxes(tmp, nt) }); }
+            /* no way out within 0.5 s: call the hoverboard (as a double tap would). The board takes the crash and the run goes on; the crash is logged as a death (boarddeath) */
+            if (alive < 10 && prevAlive < 60 && !boardOn && frame - boardTry > 90 && !(state === "CustomJumping" && !sneakJump && !(cinF[0] > 0)) && state !== "Flying" && (grounded || Math.abs(vy - vyM) < 30)) {   /* vy: what the model assumes, vyM: what the game shows. Far apart, the model is lost and its "dies" means nothing (a jump on a roof turned into a super-sneakers jump on the frame the sneakers were picked up, 101 against 325: board called for nothing) */   /* two plans in a row see no way out, and the state is one the model knows: on a pogo-stick launch it reads "dies" for flight it cannot model (board called for nothing) */ boardTry = frame; let ok = "no instance"; try { if (!pec) findPec(); if (pec) { pec.method("HandleDoubleTap").invoke(); ok = "called"; } } catch (e) { ok = "err " + ("" + e).slice(0, 150); pec = null; } send({ kind: "boardcall", f: frame, z: r1(pz), alive, ok, s: line, snap: snaps[snaps.length - 1] }); }
             prevSt = Array.from(stF); prevAlive = alive; prevNb = nb; prevLine = line; prevBx.set(bxF.subarray(0, nb * 8));
             // jetpack / pogo flight: the game steers height itself, nothing to plan
             // a launch that is not the sneaker jump (pogo stick: up to y 130+) follows physics the model does not know:
@@ -475,6 +517,15 @@ Il2Cpp.perform(() => {
     // Hits that do not end the run (bush, barrier clipped, train side, kerb) go through CharacterStumble.Stumble;
     // lethal ones through Kill. Log both with what was hit and the bot's view of the lanes at that moment.
     const hooked: Il2Cpp.Method[] = [];
+    try {
+        const HB = findClass("SYBO.Subway.HoverboardPowerEffect");
+        const mOn = HB.method("OnActivated"), mOff = HB.method("OnDeactivated");
+        hook(mOn, function (this: any, ...a: any[]) { if (!stopping) { boardOn = true; boardAt = frame; send({ kind: "board", on: true, f: frame, called: frame - boardTry < 30 }); } return (mOn as any).bind(this).invoke(...a); });
+        hook(mOff, function (this: any, ...a: any[]) { if (!stopping) { const dur = frame - boardAt; boardOn = false;
+            /* off long before its time: a crash broke it. That is the death the board saved us from */
+            if (dur < 1700 && frame - lastKill < 15) { boardDeaths++; send({ kind: "boarddeath", f: frame, z: r1(lastPz), dur, n: boardDeaths, hist: hist.slice(-26), near: nearDump(lastPz) }); } else send({ kind: "board", on: false, f: frame, dur, crash: frame - lastKill < 15 }); }
+            return (mOff as any).bind(this).invoke(...a); });
+    } catch (e) { send({ kind: "err", e: "board hook " + ("" + e).slice(0, 200) }); }
     // super sneakers on/off: known before the first power-up jump, so that it is planned with the right height
     try {
         const sm = findClass("SYBO.Subway.CharacterGraphicsController").method("SetSuperSneakersState", 1);
@@ -506,6 +557,7 @@ Il2Cpp.perform(() => {
                 try {
                     let near: string[] = [];
                     near = nearDump(lastPz);
+                    if (m.name === "Kill") lastKill = frame;
                     send({ kind: m.name === "Kill" ? "kill" : "stumble", f: frame, z: r1(lastPz), pos: "x" + r1(lastPx) + " y" + r1(lastPy), args: args.map(a => describe(a).slice(0, 400)), s: line, near });
                 } catch (e) { }
                 return (m as any).bind(this).invoke(...args);

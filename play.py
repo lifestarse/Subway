@@ -1,7 +1,8 @@
 #!/root/subway-bot/venv/bin/python
 """Runs the Subway Surfers bot: attaches to the running game, logs to bot.jsonl, restarts the run after each death.
 usage: play.py [seconds=0 (forever)] [--no-restart] [--once]
---once: start one run, stop at its first death (for analysing each game over before the next run)."""
+--once: start one run, stop at its first death (for analysing each game over before the next run).
+When the planner sees no way out the bot calls the hoverboard: that crash is logged as a death (boarddeath), the run goes on."""
 import frida, sys, time, json, subprocess
 secs = float(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else 0
 restart = "--no-restart" not in sys.argv
@@ -24,6 +25,9 @@ def on(m, d):
     k = p.get("kind") if isinstance(p, dict) else None
     if k == "stopped": st["stopped"] = True
     if k == "tick": st["last_tick"] = time.time(); st["z"] = p["z"]
+    elif k == "boarddeath":   # a crash the hoverboard took: counted as a death, the run goes on
+        st["bdeaths"] = st.get("bdeaths", 0) + 1
+        print("board death %d at z=%s (run goes on)" % (st["bdeaths"], p.get("z")), flush=True)
     elif k == "death":
         st["death"] = time.time(); st["runs"] += 1; st["best"] = max(st["best"], st["z"])
         print("run %d ended at z=%s after %s frames (best %s)" % (st["runs"], st["z"], p["f"], st["best"]), flush=True)
@@ -48,4 +52,4 @@ try:
     while not st.get("stopped") and time.time() - tw < 4: time.sleep(0.05)   # hooks are reverted inside the game first
     time.sleep(0.7); sc.unload(); s.detach()
 except Exception as e: print("detach", e)
-print("runs", st["runs"], "best z", st["best"])
+print("runs", st["runs"], "best z", st["best"], "board deaths", st.get("bdeaths", 0))
