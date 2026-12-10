@@ -32,19 +32,20 @@ def load(p):
     r = {}
     for l in open(p):
         if l.startswith('#'): continue
-        m = re.match(r'(\S+)\s+act=(\S)\s+alive=(\d+)', l)
-        if m: r[m.group(1)] = (m.group(2), int(m.group(3)), l.rstrip())
+        m = re.match(r'(\S+)\s+act=(\S)\s+alive=(\d+)', l); fk = re.search(r' fork=(\d+)', l)
+        if m: r[m.group(1)] = (m.group(2), int(m.group(3)), l.rstrip(), int(fk.group(1)) if fk else 0)
     return r
 a, b = load(sys.argv[1]), load(sys.argv[2])
-worse = better = act = 0
+worse = better = act = fork = 0
 for k in a:
     if k not in b: print('missing', k); continue
-    (a0, l0, _), (a1, l1, line) = a[k], b[k]
+    (a0, l0, _, f0), (a1, l1, line, f1) = a[k], b[k]
     if (l1 >= 200) != (l0 >= 200) or (l0 < 200 and l1 != l0):
         tag = 'BETTER' if l1 > l0 else 'WORSE'; better += l1 > l0; worse += l1 < l0
         print('%-6s alive %3d -> %3d  %s' % (tag, l0, l1, line))
     elif a0 != a1: act += 1; print('ACT    %s -> %s            %s' % (a0, a1, line))
-print('# vs baseline: %d worse, %d better, %d first action changed (of %d)' % (worse, better, act, len(a)))
+    if f0 != f1: fork += 1; print('FORK   %d -> %d            %s' % (f0, f1, line))   # planner.c out[48]: dead-branch roof-end forks on the plan (report R7)
+print('# vs baseline: %d worse, %d better, %d first action changed, %d dead-branch fork count changed (of %d)' % (worse, better, act, fork, len(a)))
 EOF
 done
 exit $rc

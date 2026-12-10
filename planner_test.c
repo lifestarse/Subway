@@ -29,23 +29,24 @@ static void runc(const char *name, float *bx, int nb, float *cn, int nc, float *
 /* The 14 board calls of the run of 2026-12-09 (logs/board-audit-20261209.md, table 1), replayed from the planner input
    the bot had at the call. A false call (no hit came, the board ran its full time) should see a way out: no board
    call (alive 60 or more). A real save (the kill came 10-29 frames later) must still read as death. Known-fail: wrong
-   today; printed, but does not fail the run until fixed (then it prints FIXED: drop it from the list). */
+   today; printed, but does not fail the run until fixed (then it prints FIXED: drop it from the list). A way that lives only through a
+   planned stumble counts as wrong in both kinds (STUM-PLAN when not a known fail). */
 enum { FALSE_CALL, REAL_HIT };
 static const struct { int f, expect, knownFail; const char *why; } BC_EXPECT[] = {
-    { 43572, FALSE_CALL, 1, "D: low barrier mid-jump, height not interpolated (13.50 vs 13.6)" },
-    { 46059, FALSE_CALL, 1, "F: sideways pass checked over the whole step during a lane change" },
-    { 48114, FALSE_CALL, 1, "C/F: side hit judged by x over the whole step, turn-back lagged in the game" },
-    { 57522, FALSE_CALL, 1, "E: ceiling raise only in CustomJumping (bot.ts); the snap carries the unraised ceiling" },
-    { 73587, REAL_HIT, 0, "B: turn-back modelled too fast (the bot's error was earlier)" },
-    { 76284, FALSE_CALL, 1, "D: dive onto a train nose too strict (short by about 1.3)" },
+    { 43572, FALSE_CALL, 0, "D: low barrier mid-jump, height not interpolated (13.50 vs 13.6); clean now: at the contact the feet are over the top (OC_CLEAR, C3). The outcome uses the height as the front meets the capsule (yF); lo = min(yPrev, y) only marks steps now, so the old interpolation patch (by the fitted mg) is not ported" },
+    { 46059, FALSE_CALL, 0, "F: sideways pass checked over the whole step during a lane change; clean now: a low barrier's sweep counts from its front's arrival (C3)" },
+    { 48114, FALSE_CALL, 0, "C/F: side hit judged by x over the whole step, turn-back lagged in the game; clean now: the side band is judged at the touchdown frame and the roof landed on is not met by its own side (C)" },
+    { 57522, FALSE_CALL, 0, "E: a ceiling over the head is no hit (C2-ceil, planner.c); the snap carries the unraised ceiling" },
+    { 73587, REAL_HIT, 0, "B: turn-back modelled too fast (the bot's error was earlier); the turn-back press nets dL/3 now (C3)" },
+    { 76284, FALSE_CALL, 1, "D: dive onto a train nose too strict (short by about 1.3); lives only as a LowerFrontal stumble (C4), the game had no contact. By the game's own rule (frontal if the contact normal.z < -0.8, 0x1f44fc4) the model's path is frontal too: its bottom sphere meets the top edge at normal (z -0.90, y 0.45), 1.1 under the top. The path or the train's z in the snap is off, not the rule" },
     { 105657, REAL_HIT, 0, "C: stands on the old lane's roof to the end of the step" },
-    { 124782, FALSE_CALL, 1, "B/F/H: zig-zag past a standing train, a close pass" },
-    { 133182, REAL_HIT, 0, "C: phantom landing of a dive on a roof end" },
+    { 124782, FALSE_CALL, 1, "B/F/H: zig-zag past a standing train, a close pass; lives only as a stumble (C3), the game had no contact. B, F modelled; H needs LaneStateInfo, which this format-24 snap lacks" },
+    { 133182, REAL_HIT, 1, "C: phantom landing of a dive on a roof end, fixed (a roof end holds only the frames it is under the axis: f133179.prev lost the route). This snap lives another way: the dive lands on the track, a sneakers jump clears the lane-0 barrier; the game never tried it (the board was called), open" },
     { 134952, REAL_HIT, 0, "A: cpf() does not copy cv" },
-    { 151071, REAL_HIT, 0, "G: ramp not support during a lane change" },
-    { 185931, REAL_HIT, 0, "C: dive moves y before yPrev is taken" },
-    { 186336, FALSE_CALL, 1, "B/F/H: feint before a train, a close pass" },
-    { 193365, FALSE_CALL, 1, "D: pogo take-off, roof with fE < mg taken as an obstacle" },
+    { 151071, REAL_HIT, 0, "G: ramp not support during a lane change; now the ramp holds when it is come down onto from above (guard), and the runner moving off its edge is not under it: the death is the lane-2 train front (cause 1), as in the game" },
+    { 185931, REAL_HIT, 1, "C: dive moves y before yPrev is taken, fixed at the decision frame (guard f185922). This snap has no dive: it lives through a LowerFrontal stumble on the middle train's front (hitKind, not group C), the game killed" },
+    { 186336, FALSE_CALL, 1, "B/F/H: feint before a train, a close pass; lives only as a stumble (C3), the game had no contact. B, F modelled; H needs LaneStateInfo, which this format-24 snap lacks" },
+    { 193365, FALSE_CALL, 1, "D: pogo take-off, roof with fE < mg taken as an obstacle; the rule is right now (the height at the front's arrival decides: guard), this old snap lacks the CustomJumping curve: by gravity the model is at 78.9 where the game logged 90.1, the tunnel roof's front meets it under the top" },
 };
 static int boardCalls(void) {
     int k, j, bad = 0, *out = (int *)work; float st[ST_MAX];
@@ -56,9 +57,11 @@ static int boardCalls(void) {
         st[54] = 0;   /* no time budget: the scenarios check the search, not the machine */
         memset(work, 0, 2 << 20); if (c->ncin) memcpy(work + (1 << 20), c->cin, c->ncin * sizeof(float));   /* a clean buffer: stale states must not decide */
         plan(c->bx, c->nb, c->rp, c->nr, c->cn, c->nc, st, work);
-        ok = BC_EXPECT[e].expect == FALSE_CALL ? out[1] >= 60 : out[1] < 10;   /* a real hit has to read "no way out" as the board call does (alive < 10, bot.ts) */
-        printf("board call f%-6d %-10s alive=%-3d (logged %d) cause=%-3d/%-3d %-10s %s  plan:", c->f, BC_EXPECT[e].expect == FALSE_CALL ? "false" : "real hit", out[1], c->logged, out[44], out[46],
-               ok ? (BC_EXPECT[e].knownFail ? "FIXED" : "ok") : (BC_EXPECT[e].knownFail ? "KNOWN-FAIL" : "FAIL"), BC_EXPECT[e].why);
+        /* strict both ways: in none of these did the game stumble first (bot.jsonl: no stumble event before the kills, none during the
+           false calls), so a way that lives only through a planned stumble is not the game's outcome. It prints STUM-PLAN and fails */
+        ok = BC_EXPECT[e].expect == FALSE_CALL ? out[1] >= 60 && out[47] == 0 : out[1] < 10;
+        printf("board call f%-6d %-10s alive=%-3d (logged %d) stum=%d cause=%-3d/%-3d %-10s %s  plan:", c->f, BC_EXPECT[e].expect == FALSE_CALL ? "false" : "real hit", out[1], c->logged, out[47], out[44], out[46],
+               ok ? (BC_EXPECT[e].knownFail ? "FIXED" : "ok") : (BC_EXPECT[e].knownFail ? "KNOWN-FAIL" : out[47] > 0 ? "STUM-PLAN" : "FAIL"), BC_EXPECT[e].why);
         for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
         printf("\n");
         if (!ok && !BC_EXPECT[e].knownFail) bad++;
@@ -82,17 +85,28 @@ static int guards(void) {
         printf("guard: prediction after %-18s act=%-4s y=%.1f vy=%.1f x=%.1f air=%.0f dive=%.0f roll=%.0f lane=%.0f lc=%.0f  %s\n", cs[i].n, what[a], pr[0], pr[1], pr[2], pr[3], pr[4], pr[5], pr[6], pr[7], ok ? "ok" : "FAILED");
         if (!ok) bad++;
     }
+    /* board audit C (f185931, decided at f185922): changing lane off a train whose roof ends within the step, 2.5 over it. A dive now is caught
+       on that roof's end (its first frames cross the top while the axis is still over it), rolls off and meets the barrier: it must not be chosen
+       (yPrev is taken after the dive frames, the old-lane check missed the crossing and the plan dived through the roof) */
+    { static const float s85[] = {0,4,-1,31.760025024414062,-80.4239730834961,1,0,0,250,200,89.44271850585938,1,0.05000000074505806,90,0,0,1,1,0,89.44271850585938,0,1.5,8.330999374389648,9.200000762939453};
+      static const float b85[] = {11.5,28.5,1.2,29.2,107.9,283.9,0,0,-8.5,8.5,1.2,29.2,-76,12,0,0,8.5,11.5,1.2,29.2,107.9,160,0,0,-29.4,-10.6,-0.4,11.6,159.6,161.6,0,0,-8.5,8.5,1.2,29.2,72,160,0,0,-30,30,70,92,284.9,464.9,0,0,11.5,28.5,1.2,29.2,1285.3,1355.7,0,0,-11.5,-8.5,1.2,29.2,999.7,1039.4,0,0,7,13,-0.3,38.1,1631.9,1637.9,0,0,-30,30,70,92,1544.9,1724.9,0,0,-13,-7,-0.3,38.1,1541.9,1547.9,0,0,-28.5,-11.5,1.2,29.2,1285.3,1373.3,0,0,-8.5,8.5,1.2,29.2,709.2,797.2,0,0,-8.5,8.5,1.2,29.2,999.7,1087.7,0,0,-28.5,-11.5,1.2,29.2,980.7,1039.4,0,0,11.5,28.5,1.2,29.2,423.6,511.6,0,0};
+      static const float c85[] = {17,7,329.9,0,1,6,655.7,0,1,6,916.2,0,0,6,1171.9,-20,1,6,976.2,0,1,6,856.2,0,2,6,340.1,20,2,6,310.1,20,0,8,75.3,-20,0,6,1141.9,-20,0,6,1201.9,-20,1,6,886.2,0,1,6,946.2,0,1,6,565.7,0,1,35,616.4,0,1,6,625.7,0,2,35,269.9,20,2,35,119.9,20,0,22.9,124.2,-20,0,14.1,91.6,-20,1,6,685.7,0,1,6,595.7,0,1,35,646.4,0,1,35,706.4,0,1,35,676.4,0,2,6,400.1,20,2,6,370.1,20,2,35,239.9,20,0,14.4,238.3,-20,0,14.4,238.3,-20,0,7.9,254.6,-20,0,7.9,254.6,-20,2,35,209.9,20,0,19.5,222,-20,0,19.5,222,-20,0,23.3,205.7,-20,0,23.3,205.7,-20,2,35,179.9,20,0,25.8,189.4,-20,0,25.8,189.4,-20,0,27,173.1,-20,0,27,173.1,-20,2,35,149.9,20,0,26.9,156.8,-20,0,25.5,140.5,-20,0,25.5,140.5,-20,0,26.9,156.8,-20,0,19.1,107.9,-20,0,19.1,107.9,-20,0,22.9,124.2,-20,0,14.1,91.6,-20,0,8,75.3,-20};
+      int ok; st = padN(s85, 24); a = plan(b85, 16, 0, 0, c85, 52, st, work); ok = a != 4 && out[1] >= 60;
+      printf("guard: dive off a train whose roof ends now (f185922): act %s alive %d  %s\n", what[a], out[1], ok ? "ok" : "FAILED"); if (!ok) bad++; }
     /* no budget: never stopped; a budget of 1 us stops at the first step check (only where the planner has a clock: arm64) */
     st = padN(s, 20); plan(cs[2].b, 1, 0, 0, 0, 0, st, work);
     if (out[31] || out[32] < 1 || out[32] > 2) { printf("guard: no budget, yet out[31]=%d out[32]=%d FAILED\n", out[31], out[32]); bad++; }
     stFull[54] = 0.001f; plan(cs[2].b, 1, 0, 0, 0, 0, stFull, work); stFull[54] = 0;
     if (out[33] >= 0) { int ok = out[31] == 1 && out[32] == 1 && out[1] >= 1; printf("guard: budget 1us: cut at step %d, passes %d, alive %d, %d us  %s\n", out[31], out[32], out[1], out[33], ok ? "ok" : "FAILED"); if (!ok) bad++; }
     else printf("guard: no clock on this target, budget not tested\n");
-    /* the cause of a dead end (out[44..46]): falling under a tunnel roof that only the head margin reaches is DK_HEAD (8) and nothing else
-       (the bot calls no board for it); a wall across all lanes is not */
+    /* the cause of a dead end (out[44..46]). Falling under a tunnel roof that only the head margin reaches is no hit at all (report C2-ceil: the
+       head touching a roof from below is not an impact in the game); rising under it the runner is held under the roof, the vertical speed goes on.
+       A wall across all lanes is a crash */
     { float sc[20] = {1, 0, 0, 60.7f, -20, 1, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99}, roof[8] = {-30, 30, 70, 92, -50, 600, 0, 0}, wall[8] = {-30, 30, 1.2f, 29.2f, 12, 300, 0, 0}; int ok;
-      st = padN(sc, 20); plan(roof, 1, 0, 0, 0, 0, st, work); ok = out[1] < 10 && out[44] == 8 && out[45] > 0 && out[46] == 8;
-      printf("guard: cause under a ceiling: alive %d cause %d n %d best %d  %s\n", out[1], out[44], out[45], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      st = padN(sc, 20); plan(roof, 1, 0, 0, 0, 0, st, work); ok = out[1] >= 200 && out[44] == 0 && out[47] == 0;
+      printf("guard: falling under a ceiling: alive %d cause %d stumbles %d  %s\n", out[1], out[44], out[47], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      sc[3] = 55; sc[4] = 80; st = padN(sc, 20); st[11] = 0; plan(roof, 1, 0, 0, 0, 0, st, work); ok = out[1] >= 200 && out[34] == 1 && pr[0] <= 70 - 9.2f + 0.01f && pr[1] > 0;
+      printf("guard: rising under a ceiling: alive %d, after one step y %.1f vy %.1f (held under 70 - 9.2)  %s\n", out[1], pr[0], pr[1], ok ? "ok" : "FAILED"); if (!ok) bad++;
       st = padN(s, 20); plan(wall, 1, 0, 0, 0, 0, st, work); ok = out[1] < 10 && (out[44] & 1) && !(out[44] & 8) && out[46];
       printf("guard: cause at a wall: alive %d cause %d n %d best %d  %s\n", out[1], out[44], out[45], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++;
       /* an overhead bar across all lanes still ahead, no press possible: its front arrives, a frontal hit and not a ceiling (no board skip) */
@@ -101,12 +115,124 @@ static int guards(void) {
           printf("guard: cause at an overhead bar @%.0f, no press: alive %d cause %d best %d  %s\n", zs[k], out[1], out[44], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++; } }
       st = padN(s, 20); plan(cs[3].b, 1, 0, 0, 0, 0, st, work); ok = out[1] >= 200 && out[44] == 0 && out[45] == 0;
       printf("guard: no cause on a way that does not end: cause %d  %s\n", out[44], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    /* the outcomes of a hit (report C1/C2/C5/C9): no press possible, the hit cannot be avoided. Falling at 8.4 into a jump barrier 3.2 under its
+       top: LowerFrontal, set on the top and a stumble (logged f125936 -> f125940); inside the stumble window (st[37] state 1 + 1, st[38] s left)
+       the same hit kills (DK_STUM). A lane change into a train's side: a stumble, the change cancelled (back in the old lane); in the window,
+       death. A lane change that meets a barrier's front within CornerImpactRegionWidth of its edge while moving away: a stumble */
+    { float sl[20] = {1, 0, 0, 8.4f, -13, 1, 0, 0, 200, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, bj[8] = {-9.4f, 9.4f, -0.4f, 11.6f, 4, 6, 0, 0};
+      float sd[20] = {0, 4, -1, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, tr[8] = {-28.5f, -11.5f, 1.2f, 29.2f, -100, 600, 0, 0};
+      int ok, k;
+      for (k = 0; k < 2; k++) {
+        st = padN(sl, 20); if (k) { st[37] = 2; st[38] = 3; } plan(bj, 1, 0, 0, 0, 0, st, work);
+        ok = k ? out[1] < 10 && (out[44] & 128) : out[1] >= 200 && out[47] == 1 && out[34] == 1 && pr[0] > 11 && pr[3] == 0;
+        printf("guard: falling into a barrier 3.2 under its top%s: alive %d stumbles %d cause %d, y after %.1f  %s\n", k ? ", stumble window open" : "", out[1], out[47], out[44], pr[0], ok ? "ok" : "FAILED"); if (!ok) bad++;
+        st = padN(sd, 20); if (k) { st[37] = 2; st[38] = 3; } plan(tr, 1, 0, 0, 0, 0, st, work);
+        ok = k ? out[1] < 10 && (out[44] & 128) : out[1] >= 200 && out[47] == 1;
+        printf("guard: lane change into a train's side%s: alive %d stumbles %d cause %d  %s\n", k ? ", stumble window open" : "", out[1], out[47], out[44], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+      /* @26.5: the capsule still overlaps the barrier's edge when its front arrives. @30 it is clear of it by then (only the margins reach it:
+         board audit F, the sweep before the front arrives no longer counts for a low barrier) and the plan may as well jump */
+      { float cb[8] = {-9.4f, 9.4f, -0.4f, 11.6f, 26.5f, 28.5f, 0, 0}; st = padN(s, 20); plan(cb, 1, 0, 0, 0, 0, st, work); }
+      ok = out[1] >= 200 && out[47] == 1 && out[0] == 1;
+      printf("guard: barrier @26.5, a lane change meets its corner: act %s alive %d stumbles %d  %s\n", what[out[0]], out[1], out[47], ok ? "ok" : "FAILED"); if (!ok) bad++; }
     /* the margins (st[55], st[56]) only mark steps: the same scenarios live as long with two steps of slack and the frame margin, and the
        plan that has to pass a train's front close (a press at the last step) counts at least as many marked steps */
     for (i = 0; i < 3; i++) { int a1, t1, a2, t2, ok, *hdr = (int *)(work + 256);
       st = padN(s, 20); plan(cs[i].b, 1, 0, 0, 0, 0, st, work); a1 = out[1]; t1 = hdr[3];
       st = padN(s, 20); st[55] = 2; st[56] = 1; plan(cs[i].b, 1, 0, 0, 0, 0, st, work); a2 = out[1]; t2 = hdr[3]; ok = a1 == a2 && t2 >= t1;
       printf("guard: margins on %-18s alive %d -> %d, marked steps %d -> %d  %s\n", cs[i].n, a1, a2, t1, t2, ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    /* the phase of a lane change (report L1/L2/L3/L5, board audit B/H), v 250, T = 0.27 / (250 / 140) (dL 6.61 a step). From the game's
+       LaneStateInfo ([26] elapsed, [27] duration, [28] source x / 20, [29] target lane + 1): a change from lane 1 to lane 0 a third of the way
+       goes on by dL; one cancelled after a side hit (Duration = 0.5 s a lane) comes back by 2.0; with x in the lane and the flag still up it
+       ends the step after. A train ahead in the target lane: the turn-back press nets dL/3 (one frame on, two back), x -6.61 -> -4.41 */
+    { float sv[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, none[8] = {100, 101, 0, 1, 5000, 5001, 0, 0};
+      float tr[8] = {-28.5f, -11.5f, 1.2f, 29.2f, 25, 400, 0, 0}, T = 0.27f / (250.0f / 140.0f);
+      struct { const char *n; float el, du, src, tl, tv; int act; float x, lane; } lg[] = {
+        {"a change a third of the way", 0.05f, T, 0, 0, 12, 0, -13.22f, 0}, {"a cancelled change", 0, 0.5f * 0.67f, -0.67f, 1, 30, 0, -11.40f, 1},
+        {"flag up, already in the lane", 0.2f, T, 0, 0, 40, 0, -20.0f, 0}, {"turn-back from a train", 0.05f, T, 0, 0, 12, 2, -4.41f, 1} };
+      int k;
+      for (k = 0; k < 4; k++) { int ok; float dx;
+        st = padN(sv, 20); st[11] = lg[k].act ? 1 : 0; st[21] = 1.5f; st[22] = lg[k].tv; st[52] = T; st[26] = lg[k].el; st[27] = lg[k].du; st[28] = lg[k].src; st[29] = lg[k].tl;
+        plan(lg[k].act ? tr : none, 1, 0, 0, 0, 0, st, work); dx = pr[2] - lg[k].x; if (dx < 0) dx = -dx;
+        ok = out[34] == 1 && out[0] == lg[k].act && dx < 0.05f && pr[6] == lg[k].lane && out[1] >= 200;
+        printf("guard: lane phase, %-30s act %s x after one step %.2f (want %.2f) lane %.0f  %s\n", lg[k].n, what[out[0]], pr[2], lg[k].x, pr[6], ok ? "ok" : "FAILED"); if (!ok) bad++; } }
+    /* board audit G: a ramp during a lane change (v 200, a change from lane 2 to lane 1 just begun, no press now; trains in lanes 0 and 2
+       from 30, the ramp in lane 1 rises onto its train at 80). Coming down onto the ramp from above (y 18) it holds the runner: the ramp's
+       collider is there whatever the lane state (StickToGround is what a lane change turns off, 0x1f4b08c). Under its surface as the axis
+       enters its width (y 10) the capsule meets its side: no support, dead under it (cause 32). Then f151071's other half: falling at x 10.4
+       off the ramp's edge towards an open lane is not under the ramp (the sideways sweep plus 3 used to count: DK_RAMP) */
+    { float sr[20] = {2, 0, 0, 18, 0, 1, 0, 0, 200, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (200.0f / 140.0f);
+      float tb[3 * 8] = {-28.5f, -11.5f, 1.2f, 29.2f, 30, 400, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 30, 400, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, 80, 400, 0, 0}, rp[4] = {1, 18, 80, 0};
+      float so[20] = {2, 0, 0, 13.5f, -170, 1, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, To = 0.27f / (250.0f / 140.0f);
+      float ob[8] = {-8.5f, 8.5f, 1.2f, 29.2f, 72, 400, 0, 0}, orp[4] = {1, -23.2f, 74.6f, 0};
+      int k, ok;
+      for (k = 0; k < 2; k++) {
+        st = padN(sr, 20); st[3] = k ? 10 : 18; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.01f; st[27] = T; st[28] = 1; st[29] = 1;
+        plan(tb, 3, rp, 1, 0, 0, st, work);
+        ok = k ? out[1] < 10 && (out[46] & 32) : out[1] >= 200 && out[47] == 0;
+        printf("guard: lane change onto a ramp from the side, y %.0f: alive %d cause %d/%d  %s\n", st[3], out[1], out[44], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+      st = padN(so, 20); st[21] = 1.5f; st[22] = 40; st[52] = To; st[26] = 0.52f * To; st[27] = To; st[28] = 0; st[29] = 2;
+      plan(ob, 1, orp, 1, 0, 0, st, work); ok = out[1] >= 200 && out[44] == 0;
+      printf("guard: falling off a ramp's edge sideways at x 10.4: alive %d cause %d  %s\n", out[1], out[44], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    /* board audit D (f193365): rising on the game's curve past a tunnel roof's front, under its top (92) as the step begins. What counts is the
+       height as the front meets the capsule (yF): late in the step the feet are over the top already, no hit (89 -> 99, front at 0.9 of the step);
+       early they are under it, LowerFrontal (front at 0.08: 89.8). f193365 itself carries no curve (an old snap, cin empty): the model flies the
+       pogo by gravity there, 78.9 at the step the game logged 90.1 (f193380), and the bot sends the curve now (bot.ts CustomJumping) */
+    { float sc[20] = {1, 0, 0, 84, 100, 1, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, yy[6] = {89, 99, 107, 113, 117, 119}, fz[2] = {25.75f, 15.5f}, *cin = (float *)(work + (1 << 20));
+      int k, j, ok;
+      for (k = 0; k < 2; k++) { float roof[8] = {-30, 30, 70, 92, fz[k], fz[k] + 180, 0, 0};
+        st = padN(sc, 20); memset(work, 0, 2 << 20); cin[0] = 6; for (j = 0; j < 6; j++) { cin[1 + j] = yy[j]; cin[65 + j] = (yy[j] - (j ? yy[j - 1] : 84)) / 0.05f; }
+        plan(roof, 1, 0, 0, 0, 0, st, work); ok = out[1] >= 200 && out[47] == (k ? 1 : 0);
+        printf("guard: rising past a roof's front on a curve, front at %.2f: alive %d stumbles %d  %s\n", fz[k], out[1], out[47], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+      memset(work, 0, 2 << 20); }
+    /* report D5: a planned jump under a JumpCurveOverride follows the table the bot builds from the game's curve (cin[130..]), not the fitted one. A wall over all
+       lanes, 11.6 high: a table that peaks at 5 cannot clear it, one that peaks at 40 can */
+    { float wall[8] = {-30, 30, -0.4f, 11.6f, 300, 302, 0, 0}, hi[13] = {8.9f, 21.6f, 26.4f, 30.4f, 33.7f, 35.9f, 37.7f, 38.8f, 39.5f, 39.9f, 40, 40, 39.9f}, *cin = (float *)(work + (1 << 20));
+      int k, j, ok;
+      for (k = 0; k < 2; k++) { st = padN(s, 20); st[35] = 2; memset(work, 0, 2 << 20); cin[130] = 13;
+        for (j = 0; j < 13; j++) { float y = k ? hi[j] : hi[j] / 8, yp = j ? (k ? hi[j - 1] : hi[j - 1] / 8) : 0; cin[131 + j] = y; cin[195 + j] = (y - yp) / 0.05f; }
+        plan(wall, 1, 0, 0, 0, 0, st, work); ok = k ? out[1] >= 200 && out[47] == 0 : out[1] < 200;
+        printf("guard: planned curve jump over a wall, table peak %4.1f: alive %d stumbles %d  %s\n", k ? 40.0f : 5.0f, out[1], out[47], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+      /* report D10: on the ground with the curve of a jump still running (a touchdown before JumpT 1 does not end it), the curve lifts the runner where it is higher */
+      { float yy[6] = {12, 22, 27, 31, 34, 36};
+        st = padN(s, 20); st[11] = 0; memset(work, 0, 2 << 20); cin[0] = 6; for (j = 0; j < 6; j++) { cin[1 + j] = yy[j]; cin[65 + j] = (yy[j] - (j ? yy[j - 1] : 0.2f)) / 0.05f; }
+        plan(0, 0, 0, 0, 0, 0, st, work); ok = out[34] == 1 && pr[0] > 11.9f && pr[0] < 12.1f && pr[3] == 1;
+        printf("guard: grounded on a running curve, lifted to it: y after one step %.1f air %.0f  %s\n", pr[0], pr[3], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+      memset(work, 0, 2 << 20); }
+    /* report G1/G2/G5: StickToGround. On a train roof, a 4.0 hole to the next train: a hole the second ray (4 ahead) covers from the first frame that needs it
+       keeps the runner grounded; a longer hole, StickToGround off, or a lane change under way (not begun on a ramp) and it falls. Ray 1: ground within
+       h / 2 + 1 under the feet (5.5) is sunk to, grounded */
+    { float tr[16] = {-8.5f, 8.5f, 1.2f, 29.2f, -50, 6.5f, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, 10.5f, 400, 0, 0}; float a[5], y[5]; int k, ok;
+      for (k = 0; k < 5; k++) { st = padN(s, 20); st[0] = 1; st[1] = 0; st[3] = k == 4 ? 5.0f : 29.4f; st[5] = 0; st[11] = 0; memset(work, 0, 2 << 20);
+        tr[12] = k == 1 ? 15.0f : 10.5f; if (k == 2) { st[68] = 4; st[69] = 1; } if (k == 3) { st[1] = 1; st[2] = 1; st[16] = 9; st[17] = 1; }
+        plan(tr, k == 4 ? 0 : 2, 0, 0, 0, 0, st, work); a[k] = pr[3]; y[k] = pr[0]; }
+      ok = a[0] == 0 && y[0] > 29.2f && y[0] <= 29.4f && a[1] == 1 && a[2] == 1 && a[3] == 1 && a[4] == 0 && y[4] > 4.8f && y[4] < 5.0f;
+      printf("guard: StickToGround, roof hole 4.0: air %.0f y %.2f; hole 8.5: air %.0f; switched off: air %.0f; in a lane change: air %.0f; ground 4.8 under: air %.0f y %.2f  %s\n", a[0], y[0], a[1], a[2], a[3], a[4], y[4], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      memset(work, 0, 2 << 20); }
+    /* report SPD-1: the speed ramp. No action possible (canAct 0), a wall over all lanes 665 ahead (95 steps of 7 at 140). A ramp of 4 u/s^2 brings it
+       0.5 * 4 * t^2 closer, 5.6 steps by the time it is reached at 140 + 4 t: given live ([64] Max, [65] slope) or from the config ([44..47], linear:
+       140 -> 250 over 27.5 s), the same. Past the ramp's time no ramp; at Max (250) none either */
+    { float sr[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 140, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, wall[8] = {-40, 40, -0.4f, 200, 665, 675, 0, 0}; int al[6], k, ok;
+      for (k = 0; k < 6; k++) { st = padN(sr, 20); memset(work, 0, 2 << 20);
+        if (k == 1 || k == 3) { st[64] = 250; st[65] = 4; }
+        if (k == 2 || k == 4) { st[43] = 140; st[44] = k == 4 ? 27.5f : 0; st[45] = 140; st[46] = 250; st[47] = 27.5f; }
+        if (k >= 3 && k != 4) st[8] = 250;
+        plan(wall, 1, 0, 0, 0, 0, st, work); al[k] = out[1]; }
+      ok = al[0] < 100 && al[1] == al[2] && (al[0] - al[1] == 5 || al[0] - al[1] == 6) && al[4] == al[0] && al[3] == al[5];
+      printf("guard: speed ramp, wall 665 ahead at 140: alive %d flat, %d live ramp, %d config ramp, %d past the ramp; at Max %d (flat %d)  %s\n", al[0], al[1], al[2], al[4], al[3], al[5], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      memset(work, 0, 2 << 20); }
+    /* report abil-3 / W1: the pickup window and items on a moving train, in the no-pickups mode (a pickup ends the plan). An item in every lane, a lane change
+       of one step (st[52]) and a jump of peak 9 (v0 60): no way round it. The ray is at y + ColliderHeight / 2 (0.2 + 4.5), an item is met within its
+       half-height of it. Coin at 6, 150 ahead at 200: met in step 15; on a train of _speed 1 it comes towards us, met halfway (step 7). A coin at 14.2 (9.5
+       over the ray: the old window ended at 12.2) is taken, one at 15.2 is not (standing passes under it). A format-24 coin (4 floats) as the first. A power-up
+       of half-height 18 at 22 is taken (the old |y + 7 - pwY| < 12 missed it) */
+    { float sp[24] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 60, 0, 0.05f, 90, 0, 0, 99, 0, 0, 60, 1}, c[3 * 7], dum[8] = {-40, 40, -0.4f, 200, 3000, 3010, 0, 0}; int al[6], k, j, ok;
+      for (k = 0; k < 6; k++) { int cs = k == 4 ? 4 : 7; st = padN(sp, 24); st[52] = 0.06f; st[66] = k == 4 ? 0 : 7; st[67] = 9; memset(work, 0, 2 << 20);
+        for (j = 0; j < 3; j++) { float *q = c + j * cs; q[0] = (float)j + (k == 5 ? 8 : 0); q[1] = k == 2 ? 14.2f : k == 3 ? 15.2f : k == 5 ? 22 : 6; q[2] = 150; q[3] = (j - 1) * 20.0f;
+          if (cs > 4) { q[4] = k == 1 ? 1 : 0; q[5] = k == 5 ? 18 : 10; q[6] = 6.5f; } }
+        plan(dum, 1, 0, 0, c, 3, st, work); al[k] = out[1]; }
+      ok = al[0] >= 13 && al[0] <= 17 && al[1] >= 6 && al[1] <= 9 && al[2] == al[0] && al[3] == 200 && al[4] == al[0] && al[5] == al[0];
+      printf("guard: pickups, no-pickups mode: alive %d coin at 6, %d on a moving train, %d at 14.2, %d at 15.2, %d format 24, %d power-up hy 18  %s\n", al[0], al[1], al[2], al[3], al[4], al[5], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      memset(work, 0, 2 << 20); }
     { float b[40 * 8]; int k; for (k = 0; k < 40; k++) { float x = (k % 3 - 1) * 20.0f; b[k * 8] = x - 1; b[k * 8 + 1] = x + 1; b[k * 8 + 2] = -0.4f; b[k * 8 + 3] = 1; b[k * 8 + 4] = 500 + k * 0.1f; b[k * 8 + 5] = 501 + k * 0.1f; b[k * 8 + 6] = 0; b[k * 8 + 7] = 0; }
       st = padN(s, 20); plan(b, 40, 0, 0, 0, 0, st, work);
       if (out[30] <= 0) { printf("guard: 40 boxes in one step, LCAP drops not counted FAILED\n"); bad++; } else printf("guard: LCAP drops counted: %d ok\n", out[30]); }
@@ -129,7 +255,7 @@ int main() {
     /* lane lc ldir y vy air dive roll speed grav v0 canAct dt */
     float st[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
     { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 300, 302, 0, 0}; run("jump blocker @300", b, 1, 0, 0, st); }
-    { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 30, 32, 0, 0}; run("jump blocker @30 (now)", b, 1, 0, 0, st); }
+    { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 30, 32, 0, 0}; run("jump blocker @30 (now: too late to jump, corner stumble)", b, 1, 0, 0, st); }
     { float b[] = {-9.7f, 9.7f, 10.4f, 29.2f, 200, 202, 0, 0}; run("roll bar @200", b, 1, 0, 0, st); }
     { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 250, 600, 0, 0}; run("train lane0 @250", b, 1, 0, 0, st); }
     { float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 250, 600, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, -50, 100, 0, 0, -28.5f, -11.5f, 1.2f, 29.2f, 100, 700, 0, 0}; run("train ahead, R clears at 100", b, 3, 0, 0, st); }
@@ -156,7 +282,7 @@ int main() {
       float s7[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
       float b2[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 200, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, -100, 600, 0, 0, -30, 30, 38.9f, 53.9f, 300, 425, 0, 0, 11.1f, 63, -2, 48, 300, 425, 0, 0, -63, -10.8f, -2, 48, 300, 425, 0, 0}; run("side roof, gate open in lane 0 w/ train", b2, 5, 0, 0, s7); }
     { float s8[20] = {0, 0, 0, 33.6f, -107, 1, 1, 10, 198, 200, 89.44f, 1, 0.05f, 100, 0, 0, 99};
-      float b[] = {-28.5f, -11.5f, 1.2f, 29.2f, 19, 200, 150, 0}; run("dive onto moving train front (must die)", b, 1, 0, 0, s8);
+      float b[] = {-28.5f, -11.5f, 1.2f, 29.2f, 19, 200, 150, 0}; run("dive onto moving train front (LowerFrontal stumble since C3)", b, 1, 0, 0, s8);
       float b2[] = {-28.5f, -11.5f, 1.2f, 29.2f, 4, 200, 150, 0}; run("same, front arrives early (lands)", b2, 1, 0, 0, s8); }
     { float s9[20] = {1, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
       /* roofs A (lane 0) and B (lane 1) run into a wall above roof level 6.4 s ahead. Lane -1 ground is free, but a side
@@ -169,7 +295,7 @@ int main() {
       float sc[20] = {2, 0, 0, 39.5f, -130, 1, 1, 10, 250, 200, 122.47f, 1, 0.05f, 87, 0, 0, 99};
       float b3[] = {11, 29, 3.3f, 8.3f, 96, 276, 0, 0, -29, -11, 3.3f, 8.3f, 96, 276, 0, 0}; run("diving, platform 96 ahead (died f22275)", b3, 2, 0, 0, sc);
       float sd[20] = {2, 0, 0, 0.2f, 0, 0, 0, 12, 250, 200, 122.47f, 1, 0.05f, 87, 0, 0, 99};
-      float b4[] = {11, 29, 3.3f, 8.3f, 17, 197, 0, 0, -29, -11, 3.3f, 8.3f, 17, 197, 0, 0}; run("landed 17 before platform (too late, dies)", b4, 2, 0, 0, sd);
+      float b4[] = {11, 29, 3.3f, 8.3f, 17, 197, 0, 0, -29, -11, 3.3f, 8.3f, 17, 197, 0, 0}; run("landed 17 before platform (jumps onto it since C3)", b4, 2, 0, 0, sd);
       float se[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
       float b5[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11, 29, 3.3f, 8.3f, 220, 400, 0, 0, -29, -11, 3.3f, 8.3f, 220, 400, 0, 0}; run("roof ends, platform after it", b5, 3, 0, 0, se); }
     { int bad = guards(); if (bad) { printf("%d guard check(s) FAILED\n", bad); return 1; } }
