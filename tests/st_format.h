@@ -1,0 +1,30 @@
+/* Layout of the planner's state vector st (see planner.c, "st:") and what a recorded snap lacks.
+   The length of a logged st is its format version: snaps logged before st grew carry fewer fields. Replaying them, the
+   missing fields get the values below, which must mean "not known" to the planner (it then keeps its old behaviour).
+   When st grows: raise ST_N, add the new fields' "not known" values here, and size stF in bot.ts to match. */
+#ifndef ST_FORMAT_H
+#define ST_FORMAT_H
+#define ST_N 54   /* 0 lane 1 lc 2 ldir 3 y 4 vy 5 air 6 dive 7 roll 8 speed 9 grav 10 v0 11 canAct 12 dt 13 diveV 14 forgiving steps
+                     15 forgiving (sneakers) 16 steps since lane change 17 its dir 18 sneakers steps 19 normal v0 20 no-pickups
+                     21 min travel before a turn-back 22 travel so far 23 coin pickup half-width
+                     -- format 52: read from the game's objects, 0 = not read (the planner keeps its own number) --
+                     24 frame time, median of the last 32 (SubwayTime.DeltaTime) 25 time scale
+                     26 lane change: elapsed s 27 its duration s (0 = none) 28 source, lane units 29 target lane (as [0])
+                     30 forgiving-jump window, frames 31 jump disallowed now 32 jump count 33 jump limit 34 air jump height
+                     35 jump curve override: 2 set, 1 none 36 dive speed of the config 37 stumble state + 1 38 stumble window left, s
+                     39 capsule top over the feet standing (height + skin) 40 capsule radius 41 capsule skin width 42 the same as [39], rolling
+                     43 forward speed target 44 elapsed run time 45 speed curve: start 46 end 47 time to reach it
+                     48 super sneakers left, s 49 custom jump flags (1 no double tap, 2 fast dive, 4 no jump, 8 user jump, 16 = read)
+                     50 input (1 = read, 2 run paused, 4 AllowInput off) 51 roll, whole steps low (only when the config ends rolls by RollDuration)
+                     -- format 54 --
+                     52 duration of a lane change begun now, s 53 the last three frames, s (logged only) */
+#define ST_MAX 64
+static const float ST_DEF[ST_MAX] = { 0 };   /* defaults for fields at index >= the logged length (only ever used from ST_V0 on): all 0, which every field from 24 on reads as "not read" */
+#define ST_V0 24  /* the oldest format replayed: snaps of the run of 2026-12-09 */
+/* copies a logged st into a full-length one, padding what an older format lacks */
+static inline int st_pad(float *dst, const float *src, int n) {
+    int i; if (n < ST_V0 || n > ST_MAX) return -1;
+    for (i = 0; i < ST_MAX; i++) dst[i] = i < n ? src[i] : ST_DEF[i];
+    return 0;
+}
+#endif

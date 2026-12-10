@@ -1,0 +1,39 @@
+/* Offline replay of recorded planner inputs (tests/replay_cases.txt, made by tests/snaps.py from a bot log).
+   Prints, per case, the first action, steps survived and the plan, so that a change to the planner can be checked
+   against every state the bot actually met (replay.sh compares it with tests/replay_baseline.txt). No timing in the
+   output: it has to be identical from run to run. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "tests/st_format.h"
+int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work);
+#define STEPS 200
+static const char *AN = ".LRUD";
+static int rd(float *v, int n) { int i; for (i = 0; i < n; i++) if (scanf("%f", &v[i]) != 1) return -1; return 0; }
+int main(void) {
+    char *work = malloc(2 << 20), name[256], line[256]; int nCase = 0, nDie = 0, nBoard = 0, nKnown = 0, nDiff = 0;
+    /* sized to the bot's own limits (bot.ts: MAXB 700 boxes, MAXR 24 ramps, MAXC 500 coins) with room to spare */
+    enum { NB = 1024, NR = 64, NC = 1024 };
+    static float st[ST_MAX], sraw[ST_MAX], bx[NB * 8], rp[NR * 4], cn[NC * 4], cin[130];
+    while (scanf("%255s", name) == 1) {
+        int logged, nst, nb, nr, nc, ncin, *out = (int *)work, i;
+        if (name[0] == '#') { if (!fgets(line, sizeof line, stdin)) break; while (!strchr(line, '\n') && fgets(line, sizeof line, stdin)) ; continue; }
+        if (scanf("%d %d %d %d %d %d", &logged, &nst, &nb, &nr, &nc, &ncin) != 6 || nst < 0 || nb < 0 || nr < 0 || nc < 0 || ncin < 0) { fprintf(stderr, "bad case %s\n", name); return 2; }
+        if (nst > ST_MAX || nb > NB || nr > NR || nc > NC || ncin > 130) {   /* larger than this replay holds: skipped with a warning, the rest still runs */
+            float x; long k, nv = (long)nst + nb * 8L + nr * 4L + nc * 4L + ncin; for (k = 0; k < nv; k++) if (scanf("%f", &x) != 1) { fprintf(stderr, "bad case %s\n", name); return 2; }
+            fprintf(stderr, "skipped %s: st %d boxes %d ramps %d coins %d curve %d over the limits\n", name, nst, nb, nr, nc, ncin); continue; }
+        if (rd(sraw, nst) || rd(bx, nb * 8) || rd(rp, nr * 4) || rd(cn, nc * 4) || rd(cin, ncin)) { fprintf(stderr, "bad case %s\n", name); return 2; }
+        if (st_pad(st, sraw, nst)) { fprintf(stderr, "%s: st has %d fields, format not known\n", name, nst); return 2; }
+        /* a fresh work buffer for every case: the planner must not depend on what the call before left in it. The jump
+           curve lives at 1 MB (planner.c, cin); snaps logged before it was recorded have none: cin[0] = 0, no curve */
+        memset(work, 0, 2 << 20); if (ncin) memcpy(work + (1 << 20), cin, ncin * sizeof(float));
+        plan(bx, nb, rp, nr, cn, nc, st, work);
+        nCase++; if (out[1] < STEPS) nDie++; if (out[1] < 10) nBoard++;
+        if (logged >= 0) { nKnown++; if ((logged >= STEPS) != (out[1] >= STEPS)) nDiff++; }
+        printf("%-28s act=%c alive=%-3d logged=%-3d score=%.1f plan:", name, AN[out[0]], out[1], logged, out[4] / 10.0);
+        for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
+        printf("\n");
+    }
+    printf("# cases %d  dies %d (under 10 steps: %d)  logged %d, ok/dies differs from the log in %d\n", nCase, nDie, nBoard, nKnown, nDiff);
+    return 0;
+}

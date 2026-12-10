@@ -39,7 +39,8 @@ static inline void cpf(S *d, const S *s) { d->y = s->y; d->vy = s->vy; d->score 
 /* bx: nb * 8 floats  x0 x1 y0 y1 z0 z1 w flag   (z relative to the runner, w = own speed of the box towards us, flag 1 = ramp part)
    rp: nr * 4 floats  lane r0 r1 unused          (ramp: surface rises from the ground at r0 to roof height at r1)
    cn: nc * 4 floats  lane y z x   (lane + 8: power-up, + 16: token)
-   st: lane lc ldir y vy air dive roll speed grav v0 canAct dt diveV forgivingJumpSteps
+   st: lane lc ldir y vy air dive roll speed grav v0 canAct dt diveV forgivingJumpSteps ... (the whole layout: tests/st_format.h).
+       From [24] on: values the bot reads from the game's own objects; 0 there means "not read", and the model keeps its own number
    out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs */
 /* W: beam width (at most MAXS), H: the furthest step searched (at most STEPS) */
 static int plan1(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H) {
@@ -78,10 +79,32 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
        ended 10 frames later, died in a gate). A jump already in the air keeps its curve (measured). */
     int snk = (int)st[18]; float v0n = st[19] > 1 ? st[19] : v0s;
     int canAct = st[11] > 0.5f; int sinceLane = (int)st[16], lastDir = (int)st[17];
+    /* from the game (0 = not read). [30] the forgiving-jump window in frames (config GroundedTimeExtensionForForgivingJumps / frame time).
+       get_CanJump (0x1f484c8) takes a press while TimeSinceGroundedLast < the window; that time grows by the frame time after the move
+       (UpdateGroundedInfo from StickToGround / FallingState.OnAfterMovement) and a press runs one frame after it is sent (the input
+       queue), so after a step whose last nf frames fell the presses of the next k steps are taken while nf + 1 + 3k < window (report J2/J3).
+       Not read: the old 2 steps for every nf.
+       [51] steps a roll stays low, sent only when the config ends rolls by RollDuration (_endRollAutomatically, RollingState.OnAfterMovement
+       0x202a8bc); the game's own config ends them on the clip's RollFinished event, that clip's 11 steps stay then. Every roll start uses it.
+       [31] RunStateInfo.DisallowJump: set by CustomJumpingState.SetupJump (0x2028d44) from the jump's settings and cleared only by a motor
+       reset, so it holds for every step of the plan (get_CanJump refuses any jump while it is set) */
+    int fjP[4], rollN = st[51] >= 1 ? (st[51] > 60 ? 60 : (int)st[51]) : 11, noJ = st[31] > 0.5f;
+    { int nf; for (nf = 0; nf < 4; nf++) { float k = st[30] > 0 ? (st[30] - nf - 1) / 3.0f : 2; fjP[nf] = k <= 0 ? 0 : k > 20 ? 20 : (int)k + (k - (int)k > 0.001f); } }
+    /* [35] the jump follows the ability's curve (JumpCurveOverride: 2 set, 1 none, 0 not read). The game picks the curve by that override
+       (CharacterMotor.Jump 0x1f4845c, report D4); without the flag the model's old test (a take-off speed above a 31 high jump) stays */
+    int cvF = st[35] > 1.5f ? 2 : st[35] > 0.5f ? 1 : 0;
+#define CURVEJ(v0) (cvF ? (cvF == 2 && (v0) == v0s && !(snk > 0 && i >= snk)) : (v0) * (v0) > 2 * g * 31)
+    /* [39]/[42] the top of the capsule over the feet standing / rolling (CharacterController height + skin width; UpdateCollision 0x1f4a7fc
+       sets the height from the abilities' ColliderHeight, a roll shrinks it). The planner keeps its old margins over it: 14 and 5 were
+       the measured 9.2 and 4.7 plus 4.8 / 0.3 (report R8) */
+    float hdRun = (st[39] > 3 && st[39] < 40 ? st[39] : 9.2f) + 4.8f, hdRoll = (st[42] > 1 && st[42] < 40 ? st[42] : 4.7f) + 0.3f;
     int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS, nB = 0, kk;
     float lof[8], lofT[16]; int nL; signed char bkC[16];   /* bkC[lc]: the step of a lane change that matches the sideways offset of turning back from lc */
     float vd = v * dt; int npw = 0, pwS[8], pwL[8]; float pwY[8], pwW[8];
-    { float dL = 0.5f * v * dt, o = 20.0f - 0.66f * dL; if (dL < 3.0f) dL = 3.0f; lof[0] = 20.0f; nL = 1;
+    /* [52] the duration of a lane change begun now (GetLaneChangeDuration 0x1f4922c: LaneChangeDuration / max(1, speed / MinSpeed)). The game
+       moves x linearly over it (ApplyLaneChangeVelocity 0x1f4aec0, LaneChangeXCurve is a straight line): 20 * dt / T a step. Not read: the
+       measured half the forward speed, at least 3 */
+    { float dL = st[52] > 0.05f && st[52] < 2 ? 20.0f * dt / st[52] : 0.5f * v * dt, o; if (!(st[52] > 0.05f && st[52] < 2) && dL < 3.0f) dL = 3.0f; o = 20.0f - 0.66f * dL; lof[0] = 20.0f; nL = 1;
       while (nL < 6 && o > 0.5f) { lof[nL++] = o; o -= dL; }
       lof[nL++] = 0.0f; for (i = nL; i < 8; i++) lof[i] = 0.0f; }   /* lc runs nL .. 1, the last step stands in the lane (offset 0) */
     { float *lt = lofT; int c, lc; for (c = 0; c < 16; c++) lt[c] = LOFF0(c);
@@ -158,6 +181,12 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         for (k = 0; k < npw; k++) if (pwS[k] == i || pwS[k] + 1 == i || pwS[k] == i + 1) f |= 4;
         stF[i] = f; }
     cur[0].lane = (signed char)st[0]; cur[0].lc = (signed char)st[1]; cur[0].ldir = (signed char)st[2];
+    /* a lane change under way, from the game's LaneStateInfo ([26] elapsed, [27] duration, [28] source in lane units, [29] target + 1): x is
+       20 * lerp(source, target, elapsed / duration). The offset left is matched to the nearest step of the table, as the bot did from x */
+    if (st[27] > 0.01f && st[29] > 0.5f && st[29] < 3.5f) { float p = st[26] / st[27], tx = (st[29] - 1) * 20.0f, x, off; int c, bi = 1;
+        p = p < 0 ? 0 : p > 1 ? 1 : p; x = (st[28] + (st[29] - 1 - st[28]) * p) * 20.0f; off = tx > x ? tx - x : x - tx;
+        if (off > 1) { for (c = 1; c < nL - 1; c++) { float e1 = lof[c] - off, e2 = lof[bi] - off; if ((e1 < 0 ? -e1 : e1) < (e2 < 0 ? -e2 : e2)) bi = c; }
+            cur[0].lane = (signed char)(st[29] + 0.5f); cur[0].lc = (signed char)(off > (lof[0] + lof[1]) / 2 ? nL : nL - bi); cur[0].ldir = (signed char)(tx > x ? 1 : -1); } }
     cur[0].y = st[3]; cur[0].vy = st[4]; cur[0].air = (signed char)st[5]; cur[0].dive = (signed char)st[6]; cur[0].roll = (signed char)st[7];
     if (cK < 0 || cK > 60) cK = 0;
     cur[0].score = 0; cur[0].sh = 0; { float tv0 = st[1] > 0 ? (st[22] >= minT ? 60 : st[22] / (v * dt)) : 0; cur[0].tv = (unsigned char)(tv0 > 60 ? 60 : tv0 < 0 ? 0 : tv0); }   /* travel already past the minimum: turning back is open now (rounded down to whole steps it read 0 after the first three frames, the turn-back the plan relied on was refused and the runner ran into a train's side: died) */ cur[0].gl = (unsigned char)!(st[5] > 0.5f); cur[0].p0 = (unsigned char)(st[5] > 0.5f && st[4] <= 0 && !(st[6] > 0.5f) ? st[14] : 0); cur[0].p1 = (unsigned char)(st[5] > 0.5f && !(st[6] > 0.5f) ? st[15] : 0);
@@ -204,14 +233,15 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 t.tv = 0; t.lane = (signed char)nl; t.lc = (signed char)nL; t.ldir = (signed char)d; if (t.roll > 0 && !t.dive) t.roll = (signed char)(t.air ? -t.roll : -2);   /* a lane change ends the roll (ChangeLane: Rolling -> Running). On the ground the roll clip is cut 2-5 frames later and a new roll is clean after that; in the air nothing cuts it, so a roll started before the old clip runs out dies with it */ }
             } else if (a == 3) {
                 float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
+                if (noJ) continue;
                 if (t.air && !(t.p0 > 0 && !t.dive)) continue;
                 /* a jump taken after running off an edge (the game's forgiving window) is a last resort: its end is not
                    known to the frame (planned for the last step of the window, the game no longer took it, died) */
                 if (t.air) sHit = 1;
-                if (avoid && coinA[i]) { /* no-pickups mode: a jump over coins is a reason to jump */ } else if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (v0 * v0 > 2 * g * 31 && (lowA[i * 3 + t.lane] & 32)))) continue;
+                if (avoid && coinA[i]) { /* no-pickups mode: a jump over coins is a reason to jump */ } else if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (CURVEJ(v0) && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
                 if (t.y > 20 && t.lc > 0 && t.lc < nL && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
-                t.air = 1; t.vy = v0; if (t.roll > 0) { int lk = (v0 * v0 > 2 * g * 31) ? 5 : 4; t.roll = (signed char)-((t.roll > 8 && t.roll + 1 > lk) ? t.roll + 1 : lk); } t.dive = 0;   /* a jump out of a roll: the clip's end event comes 9-12 frames after the jump (sneakers 12-15); a roll younger than 9 frames may keep its own clock */ t.p0 = 0; jl = 1; if (v0 * v0 > 2 * g * 31) { t.p1 = 1; t.vy = 0; }
+                t.air = 1; t.vy = v0; if (t.roll > 0) { int lk = CURVEJ(v0) ? 5 : 4; t.roll = (signed char)-((t.roll > 8 && t.roll + 1 > lk) ? t.roll + 1 : lk); } t.dive = 0;   /* a jump out of a roll: the clip's end event comes 9-12 frames after the jump (sneakers 12-15); a roll younger than 9 frames may keep its own clock */ t.p0 = 0; jl = 1; if (CURVEJ(v0)) { t.p1 = 1; t.vy = 0; }
             } else if (a == 4) {
                 if (t.air) {
                     /* roll in mid-air = fast descent. Worth trying when it gets us down before an obstacle, under a bar,
@@ -220,8 +250,8 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     if (t.dive || t.y < 1.5f || t.roll != 0) continue;
                     if (t.y > 70) continue;   /* up where only a pogo stick gets us a dive is not the dive we know: it came down at -317 instead of -87 (planned a landing with it, died) */   /* rolled off a roof end: the game takes no dive until the roll is over (4 presses ignored, died) */   /* works at any fall speed, it only has to come before touchdown */
                     if (!((lowA[i * 3 + t.lane] & 6) || (!avoid && t.y > 12 && (lowA[i * 3 + t.lane] & 128)) || (t.y > 31 && (sup[i * 3 + t.lane] >= 20 || sup[j3 * 3 + t.lane] >= 20)))) continue;
-                    t.dive = 1; t.p1 = 0; t.roll = 11; dl = 1; t.vy -= g * h3; t.y += t.vy * h3; t.y -= (2.0f / 3) * dt * diveV + g * dt * dt / 3; t.vy = -diveV - (2.0f / 3) * g * dt; }   /* one frame of the old fall, then Velocity.y = DiveSpeed (whatever the fall speed was) and two dive frames */   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
-                else { if (t.roll != 0 || !(lowA[i * 3 + t.lane] & (t.y > 20 ? 10 : 2))) continue; t.roll = 11; }   /* on a roof: also under a gate lintel / tunnel edge */
+                    t.dive = 1; t.p1 = 0; t.roll = (signed char)rollN; dl = 1; t.vy -= g * h3; t.y += t.vy * h3; t.y -= (2.0f / 3) * dt * diveV + g * dt * dt / 3; t.vy = -diveV - (2.0f / 3) * g * dt; }   /* one frame of the old fall, then Velocity.y = DiveSpeed (whatever the fall speed was) and two dive frames */   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
+                else { if (t.roll != 0 || !(lowA[i * 3 + t.lane] & (t.y > 20 ? 10 : 2))) continue; t.roll = (signed char)rollN; }   /* on a roof: also under a gate lintel / tunnel edge */
             }
             if (a) cost = a <= 2 ? 0.30f + 0.0002f * i : 0.40f + 0.0004f * i;   /* a jump or roll costs more than a lane change (was 0.08): in the air there is no steering, so when a sidestep does the same job it is the safer move. Survival is not affected, and one coin (1.5) still pays for either */
             /* hopping back and forth between routes that are worth the same: a second lane change within a second of the last
@@ -250,7 +280,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             if (wasAir && t.vy <= 0 && lcB > 0 && t.ldir != 0) { int ol = t.lane - t.ldir, f; float top = (ol >= 0 && ol <= 2) ? supR[i * 3 + ol] : 0, yp = yPrev;
                 if (top >= 20) for (f = 1; f <= 3; f++) { float xf = xa + (xb - xa) * f / 3.0f, yf = yPrev + (yRaw - yPrev) * f / 3.0f, xo = xf - (ol - 1) * 20.0f; if (xo < 0) xo = -xo;
                     if (yp >= top - 0.3f && yf <= top + 0.2f && xo < 10.5f) {
-                        t.y = top; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive) { t.dive = 0; if (t.roll <= 0) t.roll = 11; } sHit = 1;
+                        t.y = top; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive) { t.dive = 0; if (t.roll <= 0) t.roll = (signed char)rollN; } sHit = 1;
                         if (xo > 9.5f) { float bd = 100; int c, bc = 1; for (c = 1; c < nL; c++) { float d = LOFF(c) - xo; if (d < 0) d = -d; if (d < bd) { bd = d; bc = c; } }
                             t.lane = (signed char)ol; t.ldir = (signed char)-t.ldir; t.lc = (signed char)bc; sl = ol; }
                         break; }
@@ -269,11 +299,11 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 else if (Sf < t.y - 1.0f) {
                     /* frames of this step that fall: the frame after the last floor contact has no gravity (the game skips it), the fall starts from rest in the one after. Forward off a roof end the frame is known from where the roof ends */
                     int fo = (yPrev >= 20 && t.lc == 0 && !(a == 1 || a == 2)) ? supF[i * 3 + sl] : -1, nf = fo < 0 ? 1 : fo > 0 ? (fo >= 2 ? 0 : 1) : t.gl ? 2 : 3;
-                    if (nf > 0) { t.air = 1; t.vy = -g * h3 * nf; t.y -= g * h3 * h3 * nf * (nf + 1) / 2; t.p0 = 2; }
+                    if (nf > 0) { t.air = 1; t.vy = -g * h3 * nf; t.y -= g * h3 * h3 * nf * (nf + 1) / 2; t.p0 = (unsigned char)fjP[nf]; }
                     t.gl = 0; }   /* walking off an edge: the first frame past it has no gravity yet, then the fall starts from rest (it was -23 and 0.9 at once: the plan ran 5-7 frames ahead of the game) */   /* walking off an edge: drops 0.9, 1.3, 1.8 per step (measured); a jump is still accepted for a moment */
-            } else if (t.y <= Sf && yPrev >= Sf - 2.5f - rr) { int dvE = t.dive && Sf >= 20 && sup[(i + 1 < STEPS ? i + 1 : STEPS - 1) * 3 + sl] < 20; t.y = Sf; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive && t.roll == 0) t.roll = 11; t.dive = 0;
+            } else if (t.y <= Sf && yPrev >= Sf - 2.5f - rr) { int dvE = t.dive && Sf >= 20 && sup[(i + 1 < STEPS ? i + 1 : STEPS - 1) * 3 + sl] < 20; t.y = Sf; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0;
                 /* a dive that comes down on a roof which ends within the next step: the game lands it as a roll and rolls it straight off the end, in the air, where no jump is taken (planned a jump from the roof the step after, fell in front of a jump barrier: died) */
-                if (dvE) { t.air = 1; t.gl = 0; t.roll = 11; sHit = 1; }   /* a dive longer than the roll clip gets a new full roll at touchdown */
+                if (dvE) { t.air = 1; t.gl = 0; t.roll = (signed char)rollN; sHit = 1; }   /* a dive longer than the roll clip gets a new full roll at touchdown */
                 /* touching down on the last two steps of a roof is as tight as passing an obstacle without the safety step:
                    one late frame and the roof is gone (fell in front of the next train after a frame hitch, died) */
                 if (Sf >= 20 && sup[(i + 2 < STEPS ? i + 2 : STEPS - 1) * 3 + sl] < 20) sHit = 1;
@@ -284,15 +314,15 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                may still catch us there. That stops the fall and leaves the runner rolling off the end with no dive
                (dived past a roof end to roll under a bar, touched the last 4 units, fell slowly into the bar, died) */
             /* the game code: any touch of the capsule's round bottom is a landing, up to 2 past a roof's end. The fall stops, a dive ends in a roll, and the runner walks off the end from rest */
-            if (wasAir && t.air && t.vy <= 0 && sup[i * 3 + sl] < 20 && supR[i * 3 + sl] >= 20 && yPrev >= supR[i * 3 + sl] - 0.3f && t.y < supR[i * 3 + sl]) { int dvC = t.dive; t.y = supR[i * 3 + sl]; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive && t.roll == 0) t.roll = 11; t.dive = 0; sHit = 1;
-                if (dvC) { t.air = 1; t.gl = 0; t.roll = 11; }   /* caught out of a dive the runner is Rolling, and it rolls off the end in the air: the game's grace jump after an edge is only for Falling, so no jump is taken (planned a jump the step after, fell in front of a jump barrier: died) */ }
+            if (wasAir && t.air && t.vy <= 0 && sup[i * 3 + sl] < 20 && supR[i * 3 + sl] >= 20 && yPrev >= supR[i * 3 + sl] - 0.3f && t.y < supR[i * 3 + sl]) { int dvC = t.dive; t.y = supR[i * 3 + sl]; t.air = 0; t.vy = 0; t.p0 = 0; t.gl = 1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0; sHit = 1;
+                if (dvC) { t.air = 1; t.gl = 0; t.roll = (signed char)rollN; }   /* caught out of a dive the runner is Rolling, and it rolls off the end in the air: the game's grace jump after an edge is only for Falling, so no jump is taken (planned a jump the step after, fell in front of a jump barrier: died) */ }
             /* a roof edge holds further out than its 8.5 half-width (landed on the old lane's roof at 11 from its centre, the fall stopped and the next blocker was met from above): coming down through the old roof's height in that band is not something to plan on */
             /* touching down in the band 1..2 outside a roof's side edge (9.5..10.5 from either lane centre) is a side impact in the game: a stumble, and the lane change is cancelled, the runner goes back to the lane it came from */
             if (wasAir && !t.air && t.y >= 20 && t.lc > 0 && t.ldir != 0) { float La = LOFF(t.lc + 1), Lb = LOFF(t.lc);
                 if (Lb < 10.5f && La > 9.5f) { int bc = bkC[t.lc < 0 ? 0 : t.lc > 15 ? 15 : t.lc]; sHit = 1;
                     t.lane = (signed char)(t.lane - t.ldir); t.ldir = (signed char)-t.ldir; t.lc = (signed char)bc; } }
             lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
-            hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.dive) ? 5.0f : 14.0f)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
+            hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.dive) ? hdRoll : hdRun)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
             for (kk = 0; kk < nB && !dead; kk++) {
                 const BR *r = brec + kk; float tol;
                 if (r->x1 <= xmin || r->x0 >= xmax) continue;
@@ -319,7 +349,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     if (wasAir && r->roof && yPrev >= r->y1 - 0.3f && r->eE < 4) continue;
                     if (r->plat && r->eE < 4 && xa > r->x0 - 1 && xa < r->x1 + 1 && yPrev >= r->y0) continue;   /* walked off the end of a platform */
                     /* came down onto the front edge of a roof from above: the game lands these */
-                    if (wasAir && r->land && yPrev >= r->y1 - 0.3f && yPrev + (t.y - yPrev) * FRAC(r->f0) >= r->y1 + 0.2f   /* +1.5: arrived 0.3 under the edge where the plan had us above it (stumble) */ && t.vy <= 0 && xa > r->x0 - 1 && xa < r->x1 + 1) { t.y = r->y1; t.air = 0; t.vy = 0; t.p0 = 0; lo = r->y1; if (t.dive && t.roll == 0) t.roll = 11; t.dive = 0; }
+                    if (wasAir && r->land && yPrev >= r->y1 - 0.3f && yPrev + (t.y - yPrev) * FRAC(r->f0) >= r->y1 + 0.2f   /* +1.5: arrived 0.3 under the edge where the plan had us above it (stumble) */ && t.vy <= 0 && xa > r->x0 - 1 && xa < r->x1 + 1) { t.y = r->y1; t.air = 0; t.vy = 0; t.p0 = 0; lo = r->y1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0; }
                     else dead = 1;
                 }
             }

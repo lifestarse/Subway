@@ -46,9 +46,9 @@ Il2Cpp.perform(() => {
     const SIG: any = ["pointer", "int", "pointer", "int", "pointer", "int", "pointer", "pointer"];
     let planFn: any = null;
     const selfTest = (fn: any) => {   // one blocker 300 ahead: must survive the full 10 s
-        const b = Memory.alloc(64), s = Memory.alloc(64), w = Memory.alloc(2 << 20);
+        const b = Memory.alloc(64), s = Memory.alloc(64 * 4), w = Memory.alloc(2 << 20), sv = new Float32Array(64);   // st in full length: the planner reads every field of the format
         b.writeByteArray(new Float32Array([-9.4, 9.4, -0.4, 11.6, 300, 302, 0, 0]).buffer as ArrayBuffer);
-        s.writeByteArray(new Float32Array([1, 0, 0, 0.2, 0, 0, 0, 0, 200, 200, 89.44, 1, 0.05, 90, 0]).buffer as ArrayBuffer);
+        sv.set([1, 0, 0, 0.2, 0, 0, 0, 0, 200, 200, 89.44, 1, 0.05, 90, 0]); s.writeByteArray(sv.buffer as ArrayBuffer);
         fn(b, 1, b, 0, b, 0, s, w);
         return w.add(4).readS32() === 200;
     };
@@ -60,9 +60,9 @@ Il2Cpp.perform(() => {
     const MAXB = 700, MAXC = 500, MAXR = 24;
     const snaps: any[] = []; let foN = 0, foAt = -999;
     const cinF = new Float32Array(130), curveCache: { [k: string]: Float32Array } = {}; let cjPend: any = null, cjChkN = 0, cjBadN = 0, ceilN = 0;
-    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(96), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
+    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * 16), stMem = Memory.alloc(64 * 4), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
     const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2, cextN = 0, coinHalfW = 0;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
-    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(24);
+    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * 4), stF = new Float32Array(54);   // st: the layout and its version are in tests/st_format.h (ST_N)
     send({ kind: "planner", how });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
@@ -93,6 +93,9 @@ Il2Cpp.perform(() => {
             const L = go.method("get_layer").invoke() as number;
             e = cache[key] = { n: pn + "/" + name, L, ramp: pn === "Rigidbody" || /Ramp/i.test(name), mov: false /* measured: 32 "Train_Moving" colliders tracked from 880 ahead until behind us, bounds and transform never changed in world space, so they are read once like everything else */, skip: L === 13 && !/bush|powerbox/i.test(pn + "/" + name), f: -1, x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0, w: 0, zero: false };
             if (e.skip && !seen13[e.n]) { seen13[e.n] = 1; send({ kind: "l13", n: e.n }); }
+            // moving trains: the game's own numbers for the first few (MovingTrain +0xa8 _speed, +0xac _wagons, +0xcc _distance), logged only
+            if (mtN < 6 && /Train_Moving/i.test(e.n)) { mtN++; try { const mt = go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.MovingTrain").type.object) as Il2Cpp.Object;
+                if (mt.isNull()) send({ kind: "mtrain", n: e.n, found: false }); else { const h = mt.handle as NativePointer; send({ kind: "mtrain", n: e.n, found: true, speed: f4(h.add(0xa8).readFloat()), wagons: f4(h.add(0xac).readFloat()), dist: r1(h.add(0xcc).readFloat()) }); } } catch (e2) { send({ kind: "mtrain", n: e.n, err: ("" + e2).slice(0, 160) }); } }
         }
         return e;
     }
@@ -249,6 +252,72 @@ Il2Cpp.perform(() => {
     // hoverboard as a last resort: the game's own double-tap handler, called when the planner sees no way out
     let lastKill = -9999, boardOn = false, boardAt = -9999, boardTry = -9999, boardDeaths = 0, pec: any = null, pecTried = -9999;
     const findPec = () => { const t0 = Date.now(); try { const arr = Il2Cpp.gc.choose(findClass("SYBO.Subway.PowerupEventController")); pec = arr.length ? arr[0] : null; send({ kind: "pec", f: frame, found: arr.length, ms: Date.now() - t0 }); } catch (e) { send({ kind: "err", e: "pec " + ("" + e).slice(0, 200) }); } };
+
+    // ---- values the game itself uses (logs/model-vs-game-20261210.md, 5a). They are read from the game's objects; the number the
+    // model had before stays only as the fallback of a read that failed, and every failed read is reported in the cfg event (errs).
+    // Field offsets are those of the dump (logs/gamedump/classes.cs), getters are called only at a run's start and on a change.
+    const live: any = { capAt: {}, jhsBad: 0, errs: {}, dirty: false, cfgF: -9999, cfgJs: "", key: "", paused: false, allowIn: true, noJump: false, stumSt: -1 };
+    const lerr = (k: string, e: any) => { if (!live.errs[k]) { live.errs[k] = ("" + e).slice(0, 140); live.dirty = true; } };
+    const f4 = (n: number) => Math.round(n * 10000) / 10000;
+    // CharacterMotor._abilities (+0xb0; get_Abilities returns just this field): min/max over the active abilities, what the motor's physics asks
+    let abilH: NativePointer = NULL, abilO: Il2Cpp.Object | null = null, mJH: any = null, mDS: any = null;
+    const abilOf = (mh: NativePointer): Il2Cpp.Object | null => {
+        const p = mh.add(0xb0).readPointer();
+        if (!p.equals(abilH)) { abilH = p; abilO = null; mJH = mDS = null; live.dirty = true; if (!p.isNull()) { abilO = new Il2Cpp.Object(p); mJH = abilO.method("get_JumpHeight"); mDS = abilO.method("get_DiveSpeed"); } }
+        return abilO; };
+    // SubwayTime (static: +0x04 DeltaTime, +0x14 time scale, +0x18 frame count; from SubwayTime.Update): the frame time the motor integrates with
+    let timeSF: NativePointer | null = null, timeDead = false, dtI = 0, dtCnt = 0; const dtRing = new Float32Array(32);
+    // CharacterInfo of our runner (+0x28 motor, +0x30 CharacterStumble, +0x98 CharacterPower): one heap scan, repeated only while not found
+    let ciH: NativePointer | null = null, ciTried = -9999, ciTries = 0; const pwName: { [k: string]: string } = {};
+    const findCi = (mh: NativePointer) => { ciTried = frame; ciTries++; const t0 = Date.now(); ciH = null;
+        try { for (const o of Il2Cpp.gc.choose(findClass("SYBO.Subway.CharacterInfo"))) if ((o.handle as NativePointer).add(0x28).readPointer().equals(mh)) { ciH = o.handle as NativePointer; break; } if (!ciH) lerr("CharacterInfo", "none holds our motor"); } catch (e) { lerr("CharacterInfo", e); }
+        send({ kind: "ci", f: frame, ok: !!ciH, ms: Date.now() - t0 }); };
+    let reposAmt = 0, curMotor: NativePointer = NULL, mtN = 0, cjSeenF = -99, mCH: any = null, mCHp: NativePointer = NULL;
+    const flyLand = (mh: NativePointer, pz: number): string => { try { return " land" + r1(mh.add(0xfc).readFloat() - pz) + " mode" + mh.add(0xf4).readS32(); } catch (e) { lerr("LandingPoint", e); return ""; } };   // RunStateInfo.LandingPoint / LastFlightMode
+    // everything the model takes from the game's configuration, for the cfg event; what the plan path needs is kept in live
+    function readCfg(motor: Il2Cpp.Object): { info: any, now: any, bad: any } {
+        const mh = motor.handle as NativePointer, info: any = {}, now: any = {}, bad: any = {};
+        const tryv = (o: any, k: string, fn: () => any): any => { try { const v = fn(); o[k] = typeof v === "number" ? f4(v) : v; return v; } catch (e) { bad[k] = ("" + e).slice(0, 100); return undefined; } };
+        // a value outside what the model can take is a failed read too (the plan then keeps its own number): reported, not dropped
+        const num = (k: string, v: any, lo: number, hi: number): number => { if (typeof v !== "number") return 0; if (v >= lo && v <= hi) return v; lerr("range " + k, "read " + v + ", kept the model's own"); return 0; };
+        const ab = tryv({}, "abil", () => abilOf(mh)) as Il2Cpp.Object | null | undefined, A: any = {};
+        if (ab) { for (const m of ["Gravity", "JumpHeight", "AirJumpHeight", "JumpLimit", "ColliderHeight", "LaneChangeDuration", "DiveSpeed", "RollDuration", "MinSpeed", "MaxSpeed", "SpeedMultiplier"]) A[m] = tryv(info, "abil." + m, () => ab.method("get_" + m).invoke());
+            A.curve = tryv(info, "abil.JumpCurveOverride", () => { const c = ab.method("get_JumpCurveOverride").invoke() as Il2Cpp.Object; return !!c && !c.isNull(); }); }
+        else if (!bad.abil) bad.abil = "motor+0xb0 is null";
+        for (const m of ["GetLaneChangeDuration", "get_CanJump", "get_CanAccelerate", "get_SpeedModifier"]) tryv(now, "motor." + m.replace("get_", ""), () => motor.method(m).invoke());
+        const C: any = {};
+        tryv({}, "cfg", () => { const c = mh.add(0xa8).readPointer(); if (c.isNull()) throw new Error("motor+0xa8 is null");
+            C.endRollAuto = tryv(info, "cfg._endRollAutomatically", () => c.add(0x60).readU8() !== 0);
+            // the lane change moves x along LaneChangeXCurve (config +0x38); the planner takes it as a straight line (report L8): checked here
+            tryv(info, "cfg.LaneChangeXCurveDev", () => { const cv = c.add(0x38).readPointer(); if (cv.isNull()) throw new Error("no curve"); const co = new Il2Cpp.Object(cv); let m = 0;
+                for (const p of [0.25, 0.5, 0.75, 1]) m = Math.max(m, Math.abs((co.method("Evaluate").invoke(p) as number) - p)); C.xCurveDev = m; return m; });
+            for (const [k, off] of [["Gravity", 0x18], ["LaneChangeDuration", 0x30], ["MinimumTravelBeforeAllowingLaneChange", 0x44], ["JumpHeight", 0x4c], ["AirJumpHeight", 0x50], ["GroundedTimeExtensionForForgivingJumps", 0x54], ["JumpDiveVelocityY", 0x58], ["RollDuration", 0x5c], ["ColliderHeight", 0x64], ["LowerImpactMaxHeight", 0x68], ["UpperImpactMinHeight", 0x6c], ["LowerImpactHeightRatioThreshold", 0x70], ["CornerImpactRegionDepthMin", 0x74], ["CornerImpactRegionDepthMax", 0x78], ["CornerImpactRegionWidth", 0x7c], ["SurfaceMaxUpwardsSpeed", 0x80]] as [string, number][]) C[k] = tryv(info, "cfg." + k, () => c.add(off).readFloat()); });
+        const K: any = {};
+        tryv({}, "capsule", () => { const p = mh.add(0xc0).readPointer(); if (p.isNull()) throw new Error("motor+0xc0 is null"); const cc = new Il2Cpp.Object(p);   // UnityEngine.CharacterController
+            for (const m of ["height", "radius", "skinWidth", "stepOffset"]) K[m] = tryv(now, "capsule." + m, () => cc.method("get_" + m).invoke());
+            tryv(now, "capsule.centerY", () => (cc.method("get_center").invoke() as any).field("y").value); });
+        const Sp: any = {};
+        tryv({}, "speedConfig", () => { const p = mh.add(0x1c8).readPointer(); if (p.isNull()) throw new Error("motor+0x1c8 is null"); Sp.a = tryv(info, "speed.start", () => p.add(0x18).readFloat()); Sp.b = tryv(info, "speed.end", () => p.add(0x1c).readFloat()); Sp.t = tryv(info, "speed.increaseTime", () => p.add(0x20).readFloat()); });
+        tryv(now, "motor.ForwardSpeedTarget", () => mh.add(0xe0).readFloat()); tryv(now, "motor.ElapsedRunTime", () => mh.add(0xf0).readFloat());
+        tryv(now, "motor.canAccelerate", () => mh.add(0x1ea).readU8()); tryv(now, "motor.AllowInput", () => mh.add(0x1d0).readU8()); tryv(info, "motor.surfaceLayerMask", () => mh.add(0x1b0).readS32());
+        if (timeSF) { const t = timeSF; tryv(now, "time.dt", () => t.add(4).readFloat()); tryv(now, "time.scale", () => t.add(0x14).readFloat()); tryv(now, "time.frameCount", () => t.add(0x18).readS32()); } else bad.time = "SubwayTime not read";
+        now["ci"] = !!ciH;
+        live.fjW = num("forgivingWindow", C.GroundedTimeExtensionForForgivingJumps, 0.01, 1);
+        // RollDuration ends a roll only when the config says so (_endRollAutomatically, RollingState.OnAfterMovement 0x202a8bc); otherwise the clip's RollFinished does
+        live.endRollAuto = C.endRollAuto === true; live.rollDur = live.endRollAuto ? (num("RollDuration", A.RollDuration, 0.1, 3) || num("cfg.RollDuration", C.RollDuration, 0.1, 3)) : 0;
+        live.diveCfg = num("JumpDiveVelocityY", C.JumpDiveVelocityY === undefined ? undefined : Math.abs(C.JumpDiveVelocityY), 20, 1000); live.jhCfg = num("cfg.JumpHeight", C.JumpHeight, 3, 200);
+        live.jumpLimit = num("JumpLimit", A.JumpLimit, 1, 10); live.airJumpH = num("AirJumpHeight", A.AirJumpHeight, 1, 200); if (A.curve !== undefined) live.curve = A.curve === true ? 2 : 1; live.collH = num("ColliderHeight", A.ColliderHeight, 1, 50);
+        live.capH = num("capsule.height", K.height, 1, 50); live.capR = num("capsule.radius", K.radius, 0.1, 20); live.capSkin = num("capsule.skinWidth", K.skinWidth, 0, 5);
+        live.spStart = num("speed.start", Sp.a, 10, 2000); live.spEnd = num("speed.end", Sp.b, 10, 2000); live.spTime = num("speed.increaseTime", Sp.t, 1, 10000);
+        live.lcDur = num("LaneChangeDuration", A.LaneChangeDuration, 0.05, 2) || num("cfg.LaneChangeDuration", C.LaneChangeDuration, 0.05, 2);
+        // what the model was built on (logs/model-vs-game-20261210.md): a value the game now gives otherwise is worth a look in the log
+        const dev: any = {}, was: [string, any, number][] = [["abil.Gravity", A.Gravity, -200], ["abil.JumpHeight", A.JumpHeight, 20], ["abil.LaneChangeDuration", A.LaneChangeDuration, 0.27], ["abil.RollDuration", A.RollDuration, 0.6],
+            ["cfg.GroundedTimeExtensionForForgivingJumps", C.GroundedTimeExtensionForForgivingJumps, 0.15], ["cfg.JumpDiveVelocityY", C.JumpDiveVelocityY, -90], ["cfg.MinimumTravelBeforeAllowingLaneChange", C.MinimumTravelBeforeAllowingLaneChange, 1.5],
+            ["cfg.ColliderHeight", C.ColliderHeight, 9], ["cfg._endRollAutomatically", C.endRollAuto === undefined ? undefined : C.endRollAuto ? 1 : 0, 0], ["cfg.LaneChangeXCurveDev", C.xCurveDev, 0]];
+        for (const [k, v, m] of was) if (typeof v === "number" && Math.abs(v - m) > 0.02 * Math.max(1, Math.abs(m))) dev[k] = f4(v);
+        if (Object.keys(dev).length) info.dev = dev;
+        return { info, now, bad };
+    }
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
     // 60 times a second) and the game crashed inside frida-agent at the end of a run (seen twice).
@@ -273,14 +342,20 @@ Il2Cpp.perform(() => {
                     frame = 0; lastAct = -99; hist.length = 0;
                     for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k];
                     farList = []; farAt = -999; coinZ = []; prevAlive = 200; tgt = 0;
+                    cfgLogged = false; live.cfgF = -9999; ciTries = 0; if (!ciH) ciTried = -9999;   // the next run logs its own cfg
+                    live.errs = {}; live.jhsBad = 0; mtN = 0;   // read errors are per run: a run's cfg shows only its own
                 }
                 return ret;
             }
-            frame++; dead = false;
+            frame++; dead = false; curMotor = motor.handle as NativePointer;
+            // the game's frame time, every frame: the mean of the last 32 is the planner's step, the last three the time since the last plan
+            if (!timeSF && !timeDead) { try { const p = (findClass("SYBO.Subway.SubwayTime") as any).staticFieldsData as NativePointer; if (!p || p.isNull()) throw new Error("no static data"); timeSF = p; } catch (e) { timeDead = true; lerr("SubwayTime", e); } }
+            if (timeSF) { const d = timeSF.add(4).readFloat(); if (d > 0.001 && d < 0.2) { dtRing[dtI] = d; dtI = (dtI + 1) & 31; if (dtCnt < 32) dtCnt++; } }
             const pv: any = motor.method("get_WorldPlacerPosition").invoke();
             const px = pv.field("x").value as number, py = pv.field("y").value as number, pz = pv.field("z").value as number;
             // the game shifts the whole world back to z = 0 now and then (floating origin): everything cached is stale then
-            if (pz < lastPz - 200 || pz > lastPz + 2000) { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; send({ kind: "origin", f: frame, from: r1(lastPz), to: r1(pz) }); }
+            // (the shift itself is the game's WorldReposition, hooked below; the jump in z stays as the check for a shift the hook did not see)
+            if (reposAmt !== 0 || pz < lastPz - 200 || pz > lastPz + 2000) { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; send({ kind: "origin", f: frame, from: r1(lastPz), to: r1(pz), by: reposAmt !== 0 ? "event" : "jump", amount: r1(reposAmt) }); reposAmt = 0; }
             lastPx = px; lastPy = py; lastPz = pz;
             // the roll clock is the game's own flag (graphics controller +0x1f0, IsRolling): set when the roll clip is triggered, cleared by its
             // RollFinished event 33-34 frames later. A jump moves the event to 9-12 frames after the jump (sneakers 12-15), a lane change on
@@ -295,7 +370,15 @@ Il2Cpp.perform(() => {
             // jump press and the take-off (then it was taken for a pogo launch: no dive allowed, died under a tunnel roof)
             if (state !== "CustomJumping") sneakJump = false; else if (sneakers || (prevState !== "CustomJumping" && frame - sneakOffAt <= 12)) { if (!sneakJump) sjF = frame; sneakJump = true; }
             prevState = state;
+            // CharacterInfo (power-ups, stumble) is found by a heap scan of ~40 ms: never on a plan frame nor on findPec's, at most 3 tries a run
+            if (!ciH && frame % 3 === 1 && frame > 10 && ciTries < 3 && frame - ciTried > 600 && frame - pecTried > 30) findCi(motor.handle as NativePointer);
             if (frame % 3 !== 0) return ret;
+            // input: a paused run drops every press (OnInputAction checks _runPaused: controller +0x28 -> +0x20), and the motor's states take none
+            // while AllowInput (+0x1d0) is off (MotorState.ProcessInput 0x2029640). Read before any branch that presses
+            let paused = false, allowIn = true, inRead = 0;
+            try { const gb = (this.handle as NativePointer).add(0x28).readPointer(); if (!gb.isNull()) paused = gb.add(0x20).readU8() === 1; allowIn = (motor.handle as NativePointer).add(0x1d0).readU8() !== 0; inRead = 1; } catch (e) { lerr("input", e); }
+            if (paused !== live.paused || allowIn !== live.allowIn) { live.paused = paused; live.allowIn = allowIn; send({ kind: "input", f: frame, paused, allow: allowIn }); }
+            const inOK = !paused && allowIn;   // a press now would be dropped: none is sent, and tgt does not move
             // jetpack / flight: the motor holds the height and the game handles the run, nothing to plan. Keep the tick
             // heartbeat (play.py taps the screen after 7 s without one; flights last longer).
             // the same goes for a run on the station / tunnel roof (y 92, where the pogo stick drops us): the planner knows no floor there
@@ -330,32 +413,76 @@ Il2Cpp.perform(() => {
                 flyInfo = "coins " + cnt.map(r1).join("/") + " stay" + r1(stay) + " best" + r1(best) + (bD < 1e8 ? " " + (bL > tgt ? "R" : "L") + "@" + Math.round(bD) : "");
                 // steering only in level flight / on the high roof: a lane change begun while dropping out of a flight was still under way when planning resumed
                 const stepZ = Math.max(1, Math.min(12, pz - lastPz));
-                if ((state === "Flying" || state === "Running") && bD <= stepZ * 1.5 && Math.abs(px - tgt * 20) < 2 && frame - lastAct >= 4) {
+                if ((state === "Flying" || state === "Running") && bD <= stepZ * 1.5 && Math.abs(px - tgt * 20) < 2 && frame - lastAct >= 4 && inOK) {
                     const dirA = bL > tgt ? "R" : "L";
                     this.method("OnInputAction").invoke(ACT[dirA]); lastAct = frame; lastLane = frame; lastDirA = dirA === "L" ? 1 : 2;
                     tgt = bL; flyHold = frame + 24; flyLcAt = frame; flyLcZ = pz;   // the lane we are heading for, as in the planned branch (it was left at the old lane: the planner then saw a lane change the other way)
                     send({ kind: "act", f: frame, a: dirA, why: "fly", s: flyInfo });
                 }
-                if (frame % 30 === 0) send({ kind: "tick", f: frame, z: r1(pz), y: r1(py), v: 0, ms: 0, msMax: 0, part: "fly", s: "lane" + tgt + " y" + r1(py) + " " + state + " " + flyInfo });
+                if (frame % 30 === 0) send({ kind: "tick", f: frame, z: r1(pz), y: r1(py), v: 0, ms: 0, msMax: 0, part: "fly", s: "lane" + tgt + " y" + r1(py) + " " + state + " " + flyInfo + (state === "Flying" ? flyLand(motor.handle as NativePointer, pz) : "") });
                 return ret;
             }
             const t0 = Date.now(); stage = "state";
+            const mh = motor.handle as NativePointer;
+            // gravity and jump height as the motor's physics takes them: Abilities.Gravity (backing field +0x7c, what ApplyGravity loads) and Abilities.JumpHeight
+            let grav = 200, jumpH = 20, jhRaw = 0;
+            try { const ab = abilOf(mh); if (!ab) throw new Error("motor has no abilities object");
+                const g = Math.abs(abilH.add(0x7c).readFloat()), h = mJH.invoke() as number;
+                if (g > 20 && g < 2000) grav = g; else lerr("Gravity", "read " + g);
+                if (h > 3 && h < 200) jumpH = jhRaw = h; else lerr("JumpHeight", "read " + h);
+            } catch (e) { lerr("abilities", e); }
+            // the plain jump, for when the sneakers run out: taken only with no jump ability on (the sneakers' ability can outlive their flag by a
+            // few frames, and its height then made a plain jump look like a sneakers jump to the planner)
+            const plainNow = !sneakers && frame - sneakOffAt > 30 && live.curve !== 2 && state !== "CustomJumping";
+            if (plainNow) live.jhN = jumpH; else if (!sneakers && live.jhN > 0) jumpH = live.jhN;
+            // super sneakers: the jump follows an override curve that peaks ~37 above the take-off point (used only when the game's height did not say so)
+            if (sneakers && jumpH < 30) { if (++live.jhsBad >= 5) lerr("JumpHeight(sneakers)", "read " + jumpH + " with sneakers on for 5 plans, 37.5 used"); jumpH = 37.5; } else live.jhsBad = 0;
+            { const lk = grav + "/" + jhRaw + "/" + (sneakers ? 1 : 0); if (lk !== live.key || (sneakers && live.curve !== 2 && frame % 30 === 0)) { if (lk !== live.key) live.dirty = true; live.key = lk;   // with the sneakers on and no curve seen yet: again twice a second (the ability may come a few frames after the flag)
+                try { const c = abilO ? abilO.method("get_JumpCurveOverride").invoke() as Il2Cpp.Object : null; if (c) live.curve = c.isNull() ? 1 : 2; } catch (e) { lerr("JumpCurveOverride", e); } } }   // the curve comes with a jump ability, which changes the height or the sneakers: read on that change only
+            // the frame time the plan assumes: the median of the last 32 frames (a dropped frame now and then does not make the next ones longer, a mean
+            // would have run the whole 10 s ahead fast after each). The planner's step is three of them, to 0.5 ms: at a steady 60 fps exactly 0.05
+            let dtMed = 0, tScale = 0; if (dtCnt >= 16) { const a = Array.from(dtRing.subarray(0, dtCnt)).sort((p, q) => p - q); dtMed = a[dtCnt >> 1]; }
+            const stepDt = dtMed > 0 ? Math.max(0.04, Math.min(0.07, Math.round(3 * dtMed * 2000) / 2000)) : 0.05, dtf = dtMed > 0 ? dtMed : 1 / 60;
+            const dt3 = dtCnt >= 3 ? dtRing[(dtI + 31) & 31] + dtRing[(dtI + 30) & 31] + dtRing[(dtI + 29) & 31] : 0;
+            if (timeSF) { try { tScale = timeSF.add(0x14).readFloat(); } catch (e) { lerr("timeScale", e); } }
+            // power-ups and the stumble window, from the runner's CharacterInfo. Power: +0x38 elapsed, +0x3c duration, +0x40 cooldown timer, +0x44 time ratio,
+            // +0x78 config, +0x80 status (1 = active); GetRealTimeLeft = (duration - elapsed) / ratio. StumbleBehaviour (CharacterStumble +0x60): +0x3c state,
+            // +0x70 group timer -> +0x20 entries (each: +0x10 active, +0x18 time left)
+            let snkLeft = -1, boardSt = -1, boardCd = 0, stumSt = -1, stumLeft = 0;
+            try {
+                if (ciH && !ciH.add(0x28).readPointer().equals(mh)) ciH = null;
+                if (ciH) {
+                    const cpw = ciH.add(0x98).readPointer(), lst = cpw.isNull() ? NULL : cpw.add(0x30).readPointer();
+                    if (!lst.isNull()) { const items = lst.add(0x10).readPointer(), n = lst.add(0x18).readS32();
+                        for (let i = 0; i < n && i < 16; i++) { const p = items.add(0x20 + 8 * i).readPointer(); if (p.isNull()) continue;
+                            const c = p.add(0x78).readPointer(), ck = c.toString(); let nm = pwName[ck]; if (nm === undefined) nm = pwName[ck] = c.isNull() ? "" : new Il2Cpp.Object(c).class.name;
+                            const s = p.add(0x80).readS32();
+                            if (/SuperSneaker/.test(nm)) { const r = p.add(0x44).readFloat(), tl = (p.add(0x3c).readFloat() - p.add(0x38).readFloat()) / r; if ((s === 1 || s === 3) && r > 0 && tl >= 0 && tl < 600) snkLeft = tl; }   // 3: paused under a flight power-up (IsActiveOrPaused 0x1f33ba8: status & ~2 == 1), the time left holds
+                            else if (nm === "PowerConfigDefaultBoard") { boardSt = s; boardCd = p.add(0x40).readFloat(); } } }
+                    const cs = ciH.add(0x30).readPointer(), sb = cs.isNull() ? NULL : cs.add(0x60).readPointer();
+                    if (!sb.isNull()) { stumSt = sb.add(0x3c).readS32(); const gt = sb.add(0x70).readPointer(), en = gt.isNull() ? NULL : gt.add(0x20).readPointer();
+                        if (!en.isNull()) { const n = en.add(0x18).readS32(); for (let i = 0; i < n && i < 8; i++) { const g = en.add(0x20 + 8 * i).readPointer(); if (!g.isNull() && g.add(0x10).readU8() !== 0) { const t = g.add(0x18).readFloat(); if (t > stumLeft && t < 60) stumLeft = t; } } } }
+                    if (stumSt !== live.stumSt) { live.stumSt = stumSt; send({ kind: "stumst", f: frame, st: stumSt, left: f4(stumLeft) }); }
+                }
+            } catch (e) { lerr("powers/stumble", e); }
             const vel: any = motor.field("Velocity").value;
             const speed = Math.max(60, vel.field("z").value as number);
             // vertical speed from what the character actually did (power-up jumps follow a curve, not the motor's velocity)
             const vyM = vel.field("y").value as number, dtR = (t0 - prevT) / 1000;
             // normal jumps and falls are ballistic and the motor's velocity is exact; only the power-up jump (a curve) is
             // taken from what the character actually did
-            const dtC = Math.max(0.04, Math.min(0.07, dtR));
-            let vy = vyM; const vyMeas = (py - prevPy) / dtC - 100 * dtC; vyMeasT = vyMeas;
-            if (state === "CustomJumping") vy = prevGrounded ? 115 : (py - prevPy) / dtC - 100 * dtC;
+            const dtC = Math.max(0.04, Math.min(0.07, dt3 > 0 ? dt3 : dtR));   // the game's own time over the three frames, the wall clock only without it
+            let vy = vyM; const vyMeas = (py - prevPy) / dtC - grav / 2 * dtC; vyMeasT = vyMeas;
+            if (state === "CustomJumping") vy = prevGrounded ? 115 : (py - prevPy) / dtC - grav / 2 * dtC;   // 115: first step of the fitted sneakers table, replaced below by the game's curve whenever that is read
             prevPy = py; prevT = t0;
-            if (!cfgLogged) {
-                cfgLogged = true;
-                const info: any = {};
-                for (const m of ["get_LaneChangeDuration", "get_JumpHeight", "get_AirJumpHeight", "get_JumpLimit", "get_Gravity", "get_ColliderHeight"]) { try { info[m] = motor.method(m).invoke(); } catch (e) { info[m] = "?"; } }
-                try { for (const f of motor.class.fields) if (!f.isStatic && /Config/.test(f.type.name)) { const c = motor.field(f.name).value as Il2Cpp.Object; for (const k of ["JumpDiveVelocityY", "RollDuration", "LaneChangeDuration", "JumpHeight", "Gravity", "GroundedTimeExtensionForForgivingJumps"]) { try { info[f.name + "." + k] = c.field(k).value; } catch (e) { } } if (typeof info[f.name + ".JumpDiveVelocityY"] === "number") diveV = Math.abs(info[f.name + ".JumpDiveVelocityY"]) || 100; } } catch (e) { info.err = "" + e; }
-                send({ kind: "cfg", info: JSON.stringify(info) });
+            // cfg: everything read from the game, at the start of a run, when a value the plan uses changes, and on a new read error
+            if (!cfgLogged || ((live.dirty || frame - live.cfgF >= 600) && frame - live.cfgF >= 30)) {
+                const why = !cfgLogged ? "run start" : live.dirty ? "changed" : "check";
+                cfgLogged = true; live.dirty = false; live.cfgF = frame;
+                const c = readCfg(motor), js = JSON.stringify(c.info) + JSON.stringify(c.bad) + JSON.stringify(live.errs);
+                diveV = live.diveCfg > 0 ? live.diveCfg : 100;
+                if (why === "run start" || js !== live.cfgJs) { live.cfgJs = js; send({ kind: "cfg", f: frame, why, info: JSON.stringify(c.info), now: c.now, bad: c.bad, errs: live.errs,
+                    use: { grav, jumpH, stepDt, dtMed: f4(dtMed), sneakers, fjW: live.fjW || "fallback 0.15", rollN: live.rollDur > 0 ? live.rollDur : "clip (11 steps)", diveV: live.diveCfg || "fallback 90", lcDur: live.lcDur || "fallback 0.5*v", curve: live.curve || "not read", jhN: live.jhN, jhS: live.jhS || "fallback 37.5", head: [live.hRun || "fallback 9.2", live.hRoll || "fallback 4.7"], ci: !!ciH } }); }
             }
             // on the track the motor now and then reports "not grounded" during a lane change (y 0.2, no vertical speed): the planner then
             // took us for airborne, could not start a roll and kept putting it off until the bar (died)
@@ -366,7 +493,7 @@ Il2Cpp.perform(() => {
             // in a jump the speed follows from the height gained (energy), which is exact from the first frame on;
             // the motor's value lags right after take-off
             if (!grounded && state === "CustomJumping" && sneakJump) {   // a plain jump takes the motor's own Velocity.y: it is the exact integrator state (the game steps speed, then position, every frame)
-                const v0j = Math.sqrt(2 * 200 * (state === "CustomJumping" ? 37.5 : 20)), e2 = v0j * v0j - 400 * (py - takeoffY);
+                const v0j = Math.sqrt(2 * grav * (live.jhS > 0 ? live.jhS : 37.5)), e2 = v0j * v0j - 2 * grav * (py - takeoffY);   // the peak of the sneakers' curve as read from the game (37.5: the fitted peak, if no curve was read yet)
                 vy = (py >= lastPyPlan - 0.05 ? 1 : -1) * Math.sqrt(Math.max(0, e2));
                 // near the top the height says little about the speed (the real peak is ~0.7 below the nominal one, the
                 // formula then still reports +17 at the apex: a plan built on that came down later than the character did
@@ -376,11 +503,7 @@ Il2Cpp.perform(() => {
             lastPyPlan = py;
             prevGrounded = grounded;
             const cur = Math.max(-1, Math.min(1, Math.round(px / 20)));
-            let grav = 200, jumpH = 20;
-            try { const g = Math.abs(motor.method("get_Gravity").invoke() as number), h = motor.method("get_JumpHeight").invoke() as number; if (g > 20 && g < 2000) grav = g; if (h > 3 && h < 200) jumpH = h; } catch (e) { }
-            // super sneakers: the jump follows an override curve that peaks ~37 above the take-off point
-            if (sneakers && jumpH < 30) jumpH = 37.5;
-            const range = Math.min(2600, speed * 10 + 60);
+            const range = Math.min(2600, speed * stepDt * 200 + 60);   // the planner's horizon (200 steps) and some
             stage = "sense"; sense(pz, range); stage = "coins";
             const tA = Date.now();
             if (coinTick++ % 6 === 0) senseCoins(pz, Math.min(range, 1200));
@@ -404,26 +527,36 @@ Il2Cpp.perform(() => {
             if (changing) { try { const gl = (motor.handle as NativePointer).add(0x11c).readS32(); if (gl >= -1 && gl <= 1 && gl !== tgt) { send({ kind: "lcfix", f: frame, px: r1(px), was: tgt, now: gl }); tgt = gl; } } catch (e) { } }
             let lc = 0, ldir = 0;
             if (changing && Math.abs(px - tgt * 20) > 1) { const off = Math.abs(px - tgt * 20); /* the planner's own table (sideways speed = half the forward speed, the press step counts two thirds): the entry nearest to where we are */
-                const dL = Math.max(3, 0.5 * speed * 0.05), tab = [20]; let o = 20 - 0.66 * 0.5 * speed * 0.05; while (tab.length < 6 && o > 0.5) { tab.push(o); o -= dL; } tab.push(0);
+                const dL = Math.max(3, 0.5 * speed * stepDt), tab = [20]; let o = 20 - 0.66 * 0.5 * speed * stepDt; while (tab.length < 6 && o > 0.5) { tab.push(o); o -= dL; } tab.push(0);
                 const nL = tab.length; let bi = 1; for (let j = 1; j < nL - 1; j++) if (Math.abs(tab[j] - off) < Math.abs(tab[bi] - off)) bi = j;
                 lc = off > (tab[0] + tab[1]) / 2 ? nL : nL - bi; ldir = tgt * 20 > px ? 1 : -1; }
-            const canAct = frame - lastAct >= 3;
+            const canAct = frame - lastAct >= 3 && inOK;   // paused / input off: the game would drop the press
             stF[0] = tgt + 1; stF[1] = lc; stF[2] = ldir; stF[3] = py; stF[4] = grounded ? 0 : vy; stF[5] = grounded ? 0 : 1; stF[6] = state === "Diving" ? 1 : 0;
             if (gfxH) { const left = rollEnd - frame;
                 stF[7] = !rollFlag ? (state === "Rolling" ? 1 : 0) : state === "Rolling" ? Math.max(1, Math.floor(left / 3)) : state === "Diving" ? Math.max(1, Math.floor(left / 3)) : -Math.max(1, Math.ceil((left + 1) / 3)); }
-            else stF[7] = state === "Rolling" ? Math.max(1, Math.floor((36 - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((36 - (frame - rollStart)) / 3)) : 0;
-            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = 0.05; stF[13] = 90; try { const ds = Math.abs((motor.method("get_Abilities").invoke() as Il2Cpp.Object).method("get_DiveSpeed").invoke() as number); if (ds > 50 && ds < 1000) stF[13] = ds; if (ds > 100 && ds < 1000) { if (frame - fastDiveLog > 600) { fastDiveLog = frame; send({ kind: "fastdive", f: frame, v: r1(ds) }); } } } catch (e) { }   // after a jetpack or pogo the game arms a fast dive (DiveSpeed from the ability, not the config's -90)   // measured: vy right after the dive step is about -97
+            else { const rf = live.rollDur > 0 ? live.rollDur / dtf : 36;   // the roll's frames: RollDuration only where the config ends rolls by it, else the clip's 36
+                stF[7] = state === "Rolling" ? Math.max(1, Math.floor((rf - (frame - rollStart)) / 3)) : state === "Diving" ? Math.max(0, Math.floor((rf - (frame - rollStart)) / 3)) : 0; }
+            stF[8] = speed; stF[9] = grav; stF[10] = Math.sqrt(2 * grav * jumpH); stF[11] = canAct ? 1 : 0; stF[12] = stepDt; stF[13] = live.diveCfg > 0 ? live.diveCfg : 90; try { const ds = Math.abs(mDS.invoke() as number); if (ds > 50 && ds < 1000) stF[13] = ds; if (ds > 100 && ds < 1000) { if (frame - fastDiveLog > 600) { fastDiveLog = frame; send({ kind: "fastdive", f: frame, v: r1(ds) }); } } } catch (e) { lerr("DiveSpeed", e); }   // after a jetpack or pogo the game arms a fast dive (DiveSpeed from the ability, not the config's -90)   // measured: vy right after the dive step is about -97
             // just walked off an edge: the game still accepts a jump for 0.15 s
             // (the game's own IsInForgivingJumpTimebox is also true at the top of a normal jump, so it is tracked here:
             // grounded -> Falling without a jump of ours, at most 6 frames ago)
             // the game's own forgiving window: ungrounded time (motor+0xd4) under 0.15 s and no jump made yet (JumpCount, +0xec). Our own
             // "was grounded last tick" missed a touchdown between two ticks (dive ended on a roof edge, walked off, no jump offered: died)
-            let fjLeft = !grounded && state === "Falling" && frame - offEdgeAt < 7 ? Math.ceil((7 - (frame - offEdgeAt)) / 3) : 0;
-            try { const mh = motor.handle as NativePointer, ut = mh.add(0xd4).readFloat(), jc = mh.add(0xec).readS32();
-                if (!grounded && state === "Falling" && ut >= 0 && ut < 50 && jc >= 0 && jc < 5) { const g = jc === 0 && ut * 60 < 7 ? Math.ceil((7 - ut * 60) / 3) : 0; if (g !== fjLeft && fjDiffN++ < 80) send({ kind: "fjdiff", f: frame, ut: Math.round(ut * 1000) / 1000, jc, ours: fjLeft, game: g }); fjLeft = g; } } catch (e) { }
+            // the window is the game's (config GroundedTimeExtensionForForgivingJumps, +0x54: 0.15 s), counted in the game's own frame time. The ungrounded
+            // time grows after the move (UpdateGroundedInfo 0x1f4b41c, from StickToGround / FallingState.OnAfterMovement) and a press runs one frame after
+            // it is sent (controller Update -> ProcessQueueInput -> Jump -> get_CanJump), so its last frame is not offered (report J2). DisallowJump
+            // (+0x100): get_CanJump is false whatever else holds
+            const fjWin = (live.fjW > 0 ? live.fjW : 0.15) / dtf, fjFr = Math.round((fjWin - 1) * 100) / 100;
+            let fjLeft = !grounded && state === "Falling" && frame - offEdgeAt < fjFr ? Math.ceil((fjFr - (frame - offEdgeAt)) / 3) : 0, jcNow = 0, disJ = false;
+            try { const ut = mh.add(0xd4).readFloat(), jc = mh.add(0xec).readS32(); disJ = mh.add(0x100).readU8() !== 0; jcNow = jc;
+                if (disJ !== live.noJump) { live.noJump = disJ; send({ kind: "nojump", f: frame, on: disJ, st: state }); }
+                if (!grounded && state === "Falling" && ut >= 0 && ut < 50 && jc >= 0 && jc < 5) { const g = jc === 0 && !disJ && ut / dtf < fjFr ? Math.ceil((fjFr - ut / dtf) / 3) : 0; if (g !== fjLeft && fjDiffN++ < 80) send({ kind: "fjdiff", f: frame, ut: Math.round(ut * 1000) / 1000, jc, ours: fjLeft, game: g }); fjLeft = g; } } catch (e) { lerr("forgiving", e); }
             const fj = fjLeft > 0;
-            // super sneakers last 10 s (measured 584..601 frames): what is left of them, in planner steps, with half a second kept back
-            stF[18] = sneakers ? Math.max(1, Math.floor((570 - (frame - sneakOnAt)) / 3)) : 0; stF[19] = Math.sqrt(2 * grav * 20);
+            // super sneakers: what is left of them in planner steps, with half a second kept back. From the power itself (GetRealTimeLeft); counted from
+            // the pick-up (10 s, measured 584..601 frames) only when the power was not found
+            if (sneakers && snkLeft < 0 && ciH) lerr("sneakersTime", "no active SuperSneaker power among the runner's powers");
+            stF[18] = sneakers ? Math.max(1, snkLeft >= 0 ? Math.floor((snkLeft - 0.5) / stepDt) : Math.floor((570 * (1 / 60) / dtf - (frame - sneakOnAt)) / 3)) : 0;
+            stF[19] = Math.sqrt(2 * grav * (live.jhN > 0 ? live.jhN : live.jhCfg > 0 ? live.jhCfg : 20));   // the plain jump: the height the game gave without sneakers, else the config's
             stF[14] = fjLeft; stF[16] = Math.min(99, Math.floor((frame - lastLane) / 3)); stF[17] = lastDirA;
             stF[15] = 0;
             if (!grounded && state === "CustomJumping" && sneakJump) {
@@ -441,28 +574,31 @@ Il2Cpp.perform(() => {
             // state object (motor+0x1a8) and handed to the planner as heights per step. The fitted sneakers table and plain gravity were wrong
             // whenever the curve did not start from the ground: sneakers picked up in the middle of a jump (model 101, game 325), any pogo launch
             if (cjPend && frame >= cjPend.f) { if (cjChkN++ % 4 === 0) send({ kind: "cjchk", f: frame, pred: r1(cjPend.y), act: r1(py), err: r1(py - cjPend.y) }); cjPend = null; }
-            cinF[0] = 0;
+            cinF[0] = 0; stF[49] = 0;
             if (!grounded && state === "CustomJumping") {
                 try {
                     const so = (motor.handle as NativePointer).add(0x1a8).readPointer();
+                    // the jump's own settings (CustomJumpSettings at +0x20: +0x28 speed, +0x38 no double tap, +0x39 fast dive, +0x3a no jump, +0x3b started by the user)
+                    { const b0 = so.add(0x38).readU8(), b1 = so.add(0x39).readU8(), b2 = so.add(0x3a).readU8(), b3 = so.add(0x3b).readU8(); stF[49] = 16 + (b0 ? 1 : 0) + (b1 ? 2 : 0) + (b2 ? 4 : 0) + (b3 ? 8 : 0);
+                      if (frame - cjSeenF > 3) send({ kind: "cj", f: frame, speed: r1(so.add(0x28).readFloat()), H: r1(so.add(0x2c).readFloat()), T: f4(so.add(0x44).readFloat()), noDoubleTap: !!b0, fastDive: !!b1, noJump: !!b2, user: !!b3, falling: so.add(0x54).readU8() !== 0, sneak: sneakJump }); cjSeenF = frame; }
                     const cvP = so.add(0x20).readPointer(), H = so.add(0x2c).readFloat(), el = so.add(0x40).readFloat(), T = so.add(0x44).readFloat(), y0 = so.add(0x48).readFloat(), yMax = so.add(0x50).readFloat();
                     if (!cvP.isNull() && T > 0.05 && T < 10 && el >= 0 && Math.abs(H) < 1000) {
                         const key = cvP.toString(); let C = curveCache[key];
-                        if (!C) { C = new Float32Array(65); const co = new Il2Cpp.Object(cvP); for (let k = 0; k <= 64; k++) C[k] = co.method("Evaluate").invoke(k / 64) as number; curveCache[key] = C; send({ kind: "curve", f: frame, st: state, sneak: sneakJump, T: Math.round(T * 1000) / 1000, H: r1(H), y0: r1(y0), yMax: r1(yMax), el: Math.round(el * 1000) / 1000, py: r1(py), c: Array.from(C).filter((_, k) => k % 8 === 0).map(x => Math.round(x * 1000) / 1000) }); }
+                        if (!C) { C = new Float32Array(65); const co = new Il2Cpp.Object(cvP); for (let k = 0; k <= 64; k++) C[k] = co.method("Evaluate").invoke(k / 64) as number; curveCache[key] = C; if (sneakJump && H > 3 && H < 200) { let m = 0; for (let k = 0; k <= 64; k++) m = Math.max(m, C[k]); live.jhS = Math.min(m * H, yMax > y0 + 1 ? yMax - y0 : 1e9); } send({ kind: "curve", f: frame, st: state, sneak: sneakJump, T: Math.round(T * 1000) / 1000, H: r1(H), y0: r1(y0), yMax: r1(yMax), el: Math.round(el * 1000) / 1000, py: r1(py), c: Array.from(C).filter((_, k) => k % 8 === 0).map(x => Math.round(x * 1000) / 1000) }); }
                         const ev = (p: number) => { if (p <= 0) return C[0]; if (p >= 1) return C[64]; const x = p * 64, k = Math.floor(x); return C[k] + (C[k + 1] - C[k]) * (x - k); };
-                        const cap = yMax > y0 + 1 ? yMax : 1e9, yAt = (tt: number) => Math.min(y0 + ev(tt / T) * H, cap), dF = 1 / 60;
+                        const cap = yMax > y0 + 1 ? yMax : 1e9, yAt = (tt: number) => Math.min(y0 + ev(tt / T) * H, cap), dF = dtf;
                         if (Math.abs(yAt(el) - py) < 4) {
                             let K = 0; for (let i = 0; i < 60; i++) { const tt = Math.min(el + 3 * (i + 1) * dF, T); cinF[1 + i] = yAt(tt); cinF[65 + i] = (yAt(tt) - yAt(tt - dF)) / dF; K = i + 1; if (tt >= T) break; }
                             /* a ceiling over the jump (tunnel roof, bridge): the game stops the rise there and keeps maxY under it for the rest of the curve
                                (peaked at 60.8 under a roof at 70: the planner flew on to 69.4, hit the roof and called the board for nothing). Only when the
                                head comes up to it from below; a roof met at the front is a real crash and stays one */
-                            let ceilHit = 0;
+                            let ceilHit = 0; const hd = live.hRun > 3 ? live.hRun : 9.2;   // the capsule's top standing (height + skin), 9.2 measured when not read
                             { let capR = 1e9, yP = py; for (let i = 0; i < K; i++) { const zi = speed * dF * 3 * (i + 1); let c = 1e9;
                                 for (let k = 0; k < nb; k++) { const o = k * 8; if (bxF[o + 2] > py + 3 && bxF[o] < px + 2 && bxF[o + 1] > px - 2 && bxF[o + 4] <= zi && bxF[o + 5] >= zi && bxF[o + 2] < c) c = bxF[o + 2]; }
-                                if (capR > 1e8 && c < 1e8 && yP + 9.2 <= c + 0.5 && cinF[1 + i] + 9.2 >= c - 0.5) {   /* >=: once the game has clamped, its maxY already holds the runner at the ceiling (60.8 + 9.2 = 70): that is still the ceiling case (missed it, board called for nothing) */ capR = c - 9.2; ceilHit = c; }
+                                if (capR > 1e8 && c < 1e8 && yP + hd <= c + 0.5 && cinF[1 + i] + hd >= c - 0.5) {   /* >=: once the game has clamped, its maxY already holds the runner at the ceiling (60.8 + 9.2 = 70): that is still the ceiling case (missed it, board called for nothing) */ capR = c - hd; ceilHit = c; }
                                 if (cinF[1 + i] > capR) { cinF[1 + i] = capR; cinF[65 + i] = 0; }
                                 yP = cinF[1 + i]; } }
-                            /* the planner keeps 14 over the feet free (the body plus a margin); held at maxY the real body (9.2) just fits: lift that ceiling for it by the difference */
+                            /* the planner keeps the body plus a 4.8 margin over the feet free (planner.c, hdRun); held at maxY the real body just fits: lift that ceiling by the margin (+0.1) */
                             if (ceilHit) { let ch = 0; for (let k = 0; k < nb; k++) { const o = k * 8; if (bxF[o + 2] === ceilHit) {   /* every lane under it: a lane change under the roof keeps the clamp (seen) */ bxF[o + 2] = ceilHit + 4.9; ch++; } } if (ch) bxMem.writeByteArray(bxF.buffer.slice(0, Math.max(1, nb) * 32) as ArrayBuffer); if (ceilN++ < 20) send({ kind: "ceil", f: frame, y: r1(ceilHit), boxes: ch, py: r1(py) }); }
                             cinF[0] = K; stF[15] = 0; vy = (yAt(el) - yAt(el - dF)) / dF; stF[4] = vy;
                             if (K >= 3 && !cjPend) cjPend = { f: frame + 9, y: cinF[3] };
@@ -474,15 +610,33 @@ Il2Cpp.perform(() => {
             stF[20] = NOPICK ? 1 : 0;
             // turning a lane change back: allowed by the game after config.MinimumTravelBeforeAllowingLaneChange of forward travel (motor+0x118 counts it)
             if (minTravel === -2) { minTravel = -1; try { const v = motor.handle.add(0xa8).readPointer().add(0x44).readFloat(); if (v >= 0 && v < 500) minTravel = v; } catch (e) { } send({ kind: "mintravel", v: minTravel }); }
-            stF[23] = coinHalfW > 0 ? coinHalfW + 2.0 + 0.7 : 0;   // coin collider half-width + runner radius + margin
+            stF[23] = coinHalfW > 0 ? coinHalfW + (live.capR > 0 ? live.capR : 2.0) + 0.7 : 0;   // coin collider half-width + runner radius (the capsule's, 2.0 if not read) + margin
             stF[21] = minTravel; stF[22] = 0; if (changing) { try { const tv = motor.handle.add(0x118).readFloat(); if (tv >= 0 && tv < 5000) stF[22] = tv; } catch (e) { } }
+            // read from the game, for the planner and for the offline replay (layout: tests/st_format.h; 0 = not read). [49] is set with the jump curve above
+            stF[24] = dtMed; stF[25] = tScale; stF[26] = stF[27] = stF[28] = stF[29] = 0;
+            if (changing) { try { const d = mh.add(0x110).readFloat(), tl = mh.add(0x11c).readS32(); if (d > 0 && d < 5 && tl >= -1 && tl <= 1) { stF[26] = mh.add(0x10c).readFloat(); stF[27] = d; stF[28] = mh.add(0x120).readFloat(); stF[29] = tl + 1; } } catch (e) { lerr("lane", e); } }   // LaneStateInfo (+0x108): elapsed, duration, source x, target lane
+            stF[30] = live.fjW > 0 ? fjWin : 0; stF[31] = disJ ? 1 : 0; stF[32] = jcNow; stF[33] = live.jumpLimit || 0; stF[34] = live.airJumpH || 0; stF[35] = live.curve || 0; stF[36] = live.diveCfg || 0;
+            stF[37] = stumSt >= 0 ? stumSt + 1 : 0; stF[38] = stumLeft;
+            // the capsule's top over the feet, standing and rolling (height + skin width, report R8): read once the state has settled, again now and then
+            if ((state === "Running" || state === "Rolling") && state === live.capSt && frame - (live.capAt[state] || -9999) > 300) { live.capAt[state] = frame;
+                try { const p = mh.add(0xc0).readPointer(); if (p.isNull()) throw new Error("motor+0xc0 is null"); if (!mCH || !p.equals(mCHp)) { mCH = new Il2Cpp.Object(p).method("get_height"); mCHp = p; }
+                    const hh = (mCH as any).invoke() as number, top = hh + (live.capSkin || 0); if (hh > 1 && hh < 40) { if (state === "Running") live.hRun = top; else live.hRoll = top; } else lerr("capsule.height", "read " + hh + " " + state); } catch (e) { mCH = null; lerr("capsule.height", e); } }
+            live.capSt = state;
+            stF[39] = live.hRun || 0; stF[40] = live.capR || 0; stF[41] = live.capSkin || 0; stF[42] = live.hRoll || 0;
+            try { stF[43] = mh.add(0xe0).readFloat(); stF[44] = mh.add(0xf0).readFloat(); } catch (e) { stF[43] = stF[44] = 0; lerr("speed", e); }   // RunStateInfo.ForwardSpeedTarget, ElapsedRunTime
+            stF[45] = live.spStart || 0; stF[46] = live.spEnd || 0; stF[47] = live.spTime || 0;
+            stF[48] = sneakers && snkLeft > 0 ? snkLeft : 0; stF[50] = inRead ? 1 + (paused ? 2 : 0) + (allowIn ? 0 : 4) : 0;
+            stF[51] = live.rollDur > 0 ? Math.floor((live.rollDur / dtf - 1) / 3 + 0.001) : 0;   // only when the config ends rolls by RollDuration: low for the frames press+1 .. press+RollDuration-1
+            // a lane change begun now lasts LaneChangeDuration / max(1, speed / MinSpeed) (GetLaneChangeDuration 0x1f4922c: Velocity.z at motor+0x1dc, MinSpeed at abilities +0x70)
+            stF[52] = 0; if (live.lcDur > 0 && !abilH.isNull()) { try { const ms = abilH.add(0x70).readFloat(), vz = mh.add(0x1dc).readFloat(); if (ms > 1 && ms < 2000) stF[52] = live.lcDur / Math.max(1, vz / ms); else lerr("MinSpeed", "read " + ms); } catch (e) { lerr("laneDuration", e); } }
+            stF[53] = dt3;   // the last three frames, for the log: the plan assumes three of the median
             stMem.writeByteArray(stF.buffer as ArrayBuffer);
             if (!pec && frame - pecTried > 600) { pecTried = frame; findPec(); }   /* looked up ahead of time: the heap scan is too slow for the moment it is needed */
             stage = "plan";
-            snaps.push({ f: frame, st: Array.from(stF), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1), cn: Array.from(cnF.subarray(0, nc * 4)).map(r1) }); if (snaps.length > 14) snaps.shift();
+            { const sn: any = { f: frame, st: Array.from(stF), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1), cn: Array.from(cnF.subarray(0, nc * 4)).map(r1) }; if (cinF[0] > 0) sn.cin = Array.from(cinF); snaps.push(sn); if (snaps.length > 14) snaps.shift(); }   /* cin: the jump curve the planner got (only while one is in use); without it an offline replay (replay.sh) of a curve jump plans a plain one */
             let a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number;
             // no-pickups mode: a pickup counts as a crash only while a route without one exists. When every such route ends, plan again with pickups as a heavy cost instead: a real crash is worse than a coin, but the fewest pickups still win
-            if (NOPICK && outMem.add(4).readS32() < 60) {   /* under 3 s: a pickup that only becomes unavoidable further out is left for later plans */ const a1 = outMem.add(4).readS32(); stF[20] = 2; stMem.writeByteArray(stF.buffer as ArrayBuffer); a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number; noPickFall++; if (noPickFall % 20 === 1) { const cs: string[] = []; for (let k = 0; k < nc && cs.length < 12; k++) if (cnF[k * 4 + 2] < 0.05 * speed * (a1 + 3)) cs.push(cnF[k * 4] + ":" + r1(cnF[k * 4 + 3]) + "/" + r1(cnF[k * 4 + 1]) + "/" + r1(cnF[k * 4 + 2])); send({ kind: "nopickfall", f: frame, n: noPickFall, strictAlive: a1, x: r1(px), y: r1(py), st: state, coins: cs }); } }
+            if (NOPICK && outMem.add(4).readS32() < 60) {   /* under 3 s: a pickup that only becomes unavoidable further out is left for later plans */ const a1 = outMem.add(4).readS32(); stF[20] = 2; stMem.writeByteArray(stF.buffer as ArrayBuffer); a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number; noPickFall++; if (noPickFall % 20 === 1) { const cs: string[] = []; for (let k = 0; k < nc && cs.length < 12; k++) if (cnF[k * 4 + 2] < stepDt * speed * (a1 + 3)) cs.push(cnF[k * 4] + ":" + r1(cnF[k * 4 + 3]) + "/" + r1(cnF[k * 4 + 1]) + "/" + r1(cnF[k * 4 + 2])); send({ kind: "nopickfall", f: frame, n: noPickFall, strictAlive: a1, x: r1(px), y: r1(py), st: state, coins: cs }); } }
             // steps of the chosen plan that have no safety step before an obstacle (0 = the plan keeps its slack everywhere)
             const tight = outMem.add(268).readS32(); const mode = tight > 0 ? " T" + tight : "";
             const tC = Date.now(); msS += tSense; msC += tB - tA; msP += tC - tB;
@@ -490,14 +644,14 @@ Il2Cpp.perform(() => {
             alive = outMem.add(4).readS32();
             const np = outMem.add(12).readS32();
             planStr = "";
-            for (let i = 0; i < np; i++) planStr += " " + AN[outMem.add(24 + i * 8).readS32()] + "@" + (outMem.add(20 + i * 8).readS32() * 0.05).toFixed(2);
-            line = "lane" + cur + (lc ? ">" + tgt : "") + " y" + r1(py) + " " + state + " g" + (grounded ? 1 : 0) + (jumpH !== 20 ? " J" + r1(jumpH) : "") + (fj ? " fj" : "") + (grounded ? "" : " vy" + Math.round(vy) + "/" + Math.round(vyM)) + mode + " h" + (outMem.add(264).readS32() * 0.05).toFixed(1) + " | " + (alive >= 200 ? "ok" : "DIES " + (alive * 0.05).toFixed(2) + "s") + " sc" + (outMem.add(16).readS32() / 10) + " st" + outMem.add(8).readS32() + " b" + nb + "/r" + nr + "/c" + nc + " far" + Math.round(maxAhead) + " |" + planStr;
+            for (let i = 0; i < np; i++) planStr += " " + AN[outMem.add(24 + i * 8).readS32()] + "@" + (outMem.add(20 + i * 8).readS32() * stepDt).toFixed(2);
+            line = "lane" + cur + (lc ? ">" + tgt : "") + " y" + r1(py) + " " + state + " g" + (grounded ? 1 : 0) + (jumpH !== 20 ? " J" + r1(jumpH) : "") + (fj ? " fj" : "") + (grounded ? "" : " vy" + Math.round(vy) + "/" + Math.round(vyM)) + mode + " h" + (outMem.add(264).readS32() * stepDt).toFixed(1) + " | " + (alive >= 200 ? "ok" : "DIES " + (alive * stepDt).toFixed(2) + "s") + " sc" + (outMem.add(16).readS32() / 10) + " st" + outMem.add(8).readS32() + " b" + nb + "/r" + nr + "/c" + nc + " far" + Math.round(maxAhead) + " |" + planStr;
             hist.push("f" + frame + " z" + r1(pz) + " x" + r1(px) + " " + line); if (hist.length > 60) hist.shift();
             // the plan was fine a moment ago and now there is no way out: the world or the physics differ from the model
             if (prevAlive >= 200 && alive < 60) { const rs: string[] = []; for (let k = 0; k < nr; k++) rs.push("ramp lane" + (rpF[k * 4] - 1) + " z" + r1(rpF[k * 4 + 1]) + ".." + r1(rpF[k * 4 + 2])); send({ kind: "surprise", f: frame, z: r1(pz), dz: 0, was: prevLine, now: line, before: fmtBoxes(prevBx, prevNb), after: fmtBoxes(bxF, nb), ramps: rs, st: Array.from(stF), stPrev: prevSt.slice(), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), bxPrev: Array.from(prevBx.subarray(0, prevNb * 8)).map(r1), rp: Array.from(rpF.subarray(0, nr * 4)).map(r1) }); }
-            if (prevAlive >= 200 && alive >= 60 && alive < 200) { const dzD = alive * 0.05 * speed, tmp = new Float32Array(40 * 8); let nt = 0; for (let k = 0; k < nb && nt < 40; k++) { const z0 = bxF[k * 8 + 4] - bxF[k * 8 + 6] * alive * 0.05, z1 = bxF[k * 8 + 5] - bxF[k * 8 + 6] * alive * 0.05; if (z1 > dzD - 250 && z0 < dzD + 150) { tmp.set(bxF.subarray(k * 8, k * 8 + 8), nt * 8); nt++; } } send({ kind: "doom", f: frame, z: r1(pz), dz: r1(dzD), was: prevLine, now: line, boxes: fmtBoxes(tmp, nt) }); }
+            if (prevAlive >= 200 && alive >= 60 && alive < 200) { const dzD = alive * stepDt * speed, tmp = new Float32Array(40 * 8); let nt = 0; for (let k = 0; k < nb && nt < 40; k++) { const z0 = bxF[k * 8 + 4] - bxF[k * 8 + 6] * alive * stepDt, z1 = bxF[k * 8 + 5] - bxF[k * 8 + 6] * alive * stepDt; if (z1 > dzD - 250 && z0 < dzD + 150) { tmp.set(bxF.subarray(k * 8, k * 8 + 8), nt * 8); nt++; } } send({ kind: "doom", f: frame, z: r1(pz), dz: r1(dzD), was: prevLine, now: line, boxes: fmtBoxes(tmp, nt) }); }
             /* no way out within 0.5 s: call the hoverboard (as a double tap would). The board takes the crash and the run goes on; the crash is logged as a death (boarddeath) */
-            if (alive < 10 && prevAlive < 60 && !boardOn && frame - boardTry > 90 && !(state === "CustomJumping" && !sneakJump && !(cinF[0] > 0)) && state !== "Flying" && (grounded || Math.abs(vy - vyM) < 30)) {   /* vy: what the model assumes, vyM: what the game shows. Far apart, the model is lost and its "dies" means nothing (a jump on a roof turned into a super-sneakers jump on the frame the sneakers were picked up, 101 against 325: board called for nothing) */   /* two plans in a row see no way out, and the state is one the model knows: on a pogo-stick launch it reads "dies" for flight it cannot model (board called for nothing) */ boardTry = frame; let ok = "no instance"; try { if (!pec) findPec(); if (pec) { pec.method("HandleDoubleTap").invoke(); ok = "called"; } } catch (e) { ok = "err " + ("" + e).slice(0, 150); pec = null; } send({ kind: "boardcall", f: frame, z: r1(pz), alive, ok, s: line, snap: snaps[snaps.length - 1] }); }
+            if (alive < 10 && prevAlive < 60 && !boardOn && !paused && frame - boardTry > 90 && !(state === "CustomJumping" && !sneakJump && !(cinF[0] > 0)) && state !== "Flying" && (grounded || Math.abs(vy - vyM) < 30)) {   /* vy: what the model assumes, vyM: what the game shows. Far apart, the model is lost and its "dies" means nothing (a jump on a roof turned into a super-sneakers jump on the frame the sneakers were picked up, 101 against 325: board called for nothing) */   /* two plans in a row see no way out, and the state is one the model knows: on a pogo-stick launch it reads "dies" for flight it cannot model (board called for nothing) */ boardTry = frame; let ok = "no instance"; try { if (!pec) findPec(); if (pec) { pec.method("HandleDoubleTap").invoke(); ok = "called"; } } catch (e) { ok = "err " + ("" + e).slice(0, 150); pec = null; } send({ kind: "boardcall", f: frame, z: r1(pz), alive, ok, s: line, bp: [boardSt, r1(boardCd)] /* the board power (PowerConfigDefaultBoard) as the game has it: status (-1 none; 1 active and 3 paused per IsActiveOrPaused 0x1f33ba8; 2 taken for cooldown, not verified), cooldown timer */, snap: snaps[snaps.length - 1] }); }
             prevSt = Array.from(stF); prevAlive = alive; prevNb = nb; prevLine = line; prevBx.set(bxF.subarray(0, nb * 8));
             // jetpack / pogo flight: the game steers height itself, nothing to plan
             // a launch that is not the sneaker jump (pogo stick: up to y 130+) follows physics the model does not know:
@@ -526,6 +680,11 @@ Il2Cpp.perform(() => {
             if (dur < 1700 && frame - lastKill < 15) { boardDeaths++; send({ kind: "boarddeath", f: frame, z: r1(lastPz), dur, n: boardDeaths, hist: hist.slice(-26), near: nearDump(lastPz) }); } else send({ kind: "board", on: false, f: frame, dur, crash: frame - lastKill < 15 }); }
             return (mOff as any).bind(this).invoke(...a); });
     } catch (e) { send({ kind: "err", e: "board hook " + ("" + e).slice(0, 200) }); }
+    // the floating-origin shift as the game does it (CharacterMotor.WorldReposition(amount)): the Update hook drops its caches on the next frame
+    try {
+        const wr = findClass("SYBO.RunnerCore.Character.CharacterMotor").method("WorldReposition", 1);
+        hook(wr, function (this: any, ...a: any[]) { if (!stopping) { try { if ((this.handle as NativePointer).equals(curMotor)) reposAmt = (a[0] as number) || 0.001; } catch (e) { lerr("WorldReposition", e); } } return (wr as any).bind(this).invoke(...a); });
+    } catch (e) { send({ kind: "err", e: "reposition hook " + ("" + e).slice(0, 200) }); }
     // super sneakers on/off: known before the first power-up jump, so that it is planned with the right height
     try {
         const sm = findClass("SYBO.Subway.CharacterGraphicsController").method("SetSuperSneakersState", 1);

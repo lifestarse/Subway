@@ -2,10 +2,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
+#include "tests/st_format.h"
+#include "tests/boardcall_snaps.h"
 int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work);
 static char *work; static const char *AN = ".LRUD";
+/* the scenarios below give the first 20 (run) or 24 (runc) fields of st (the layout of tests/st_format.h); the planner reads all ST_N: the rest is "not known" */
+static float stFull[ST_MAX];
+static float *padN(const float *s, int n) { int i; for (i = 0; i < ST_MAX; i++) stFull[i] = i < n ? s[i] : ST_DEF[i]; return stFull; }
 static void run(const char *name, float *bx, int nb, float *rp, int nr, float *st) {
     int *out = (int *)work; clock_t c = clock(); int i;
+    st = padN(st, 20);
     plan(bx, nb, rp, nr, 0, 0, st, work);
     printf("%-34s act=%c alive=%d states=%d score=%.1f  %.2fms  plan:", name, AN[out[0]], out[1], out[2], out[4] / 10.0, 1000.0 * (clock() - c) / CLOCKS_PER_SEC);
     for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
@@ -13,10 +20,49 @@ static void run(const char *name, float *bx, int nb, float *rp, int nr, float *s
 }
 static void runc(const char *name, float *bx, int nb, float *cn, int nc, float *st) {
     int *out = (int *)work; int i;
+    st = padN(st, 24);
     plan(bx, nb, 0, 0, cn, nc, st, work);
     printf("%-34s act=%c alive=%d states=%d score=%.1f  plan:", name, AN[out[0]], out[1], out[2], out[4] / 10.0);
     for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
     printf("\n");
+}
+/* The 14 board calls of the run of 2026-12-09 (logs/board-audit-20261209.md, table 1), replayed from the planner input
+   the bot had at the call. A false call (no hit came, the board ran its full time) should see a way out: no board
+   call (alive 60 or more). A real save (the kill came 10-29 frames later) must still read as death. Known-fail: wrong
+   today; printed, but does not fail the run until fixed (then it prints FIXED: drop it from the list). */
+enum { FALSE_CALL, REAL_HIT };
+static const struct { int f, expect, knownFail; const char *why; } BC_EXPECT[] = {
+    { 43572, FALSE_CALL, 1, "D: low barrier mid-jump, height not interpolated (13.50 vs 13.6)" },
+    { 46059, FALSE_CALL, 1, "F: sideways pass checked over the whole step during a lane change" },
+    { 48114, FALSE_CALL, 1, "C/F: side hit judged by x over the whole step, turn-back lagged in the game" },
+    { 57522, FALSE_CALL, 1, "E: ceiling raise only in CustomJumping (bot.ts); the snap carries the unraised ceiling" },
+    { 73587, REAL_HIT, 0, "B: turn-back modelled too fast (the bot's error was earlier)" },
+    { 76284, FALSE_CALL, 1, "D: dive onto a train nose too strict (short by about 1.3)" },
+    { 105657, REAL_HIT, 0, "C: stands on the old lane's roof to the end of the step" },
+    { 124782, FALSE_CALL, 1, "B/F/H: zig-zag past a standing train, a close pass" },
+    { 133182, REAL_HIT, 0, "C: phantom landing of a dive on a roof end" },
+    { 134952, REAL_HIT, 0, "A: cpf() does not copy cv" },
+    { 151071, REAL_HIT, 0, "G: ramp not support during a lane change" },
+    { 185931, REAL_HIT, 0, "C: dive moves y before yPrev is taken" },
+    { 186336, FALSE_CALL, 1, "B/F/H: feint before a train, a close pass" },
+    { 193365, FALSE_CALL, 1, "D: pogo take-off, roof with fE < mg taken as an obstacle" },
+};
+static int boardCalls(void) {
+    int k, j, bad = 0, *out = (int *)work; float st[ST_MAX];
+    for (k = 0; k < N_BC_SNAPS; k++) {
+        const BCSnap *c = &BC_SNAPS[k]; int e = -1, ok, i;
+        for (j = 0; j < (int)(sizeof BC_EXPECT / sizeof BC_EXPECT[0]); j++) if (BC_EXPECT[j].f == c->f) e = j;
+        if (e < 0 || st_pad(st, c->st, c->nst)) { printf("board call f%d: no expectation or bad st\n", c->f); bad++; continue; }
+        memset(work, 0, 2 << 20); if (c->ncin) memcpy(work + (1 << 20), c->cin, c->ncin * sizeof(float));   /* a clean buffer: stale states must not decide */
+        plan(c->bx, c->nb, c->rp, c->nr, c->cn, c->nc, st, work);
+        ok = BC_EXPECT[e].expect == FALSE_CALL ? out[1] >= 60 : out[1] < 10;   /* a real hit has to read "no way out" as the board call does (alive < 10, bot.ts) */
+        printf("board call f%-6d %-10s alive=%-3d (logged %d) %-10s %s  plan:", c->f, BC_EXPECT[e].expect == FALSE_CALL ? "false" : "real hit", out[1], c->logged,
+               ok ? (BC_EXPECT[e].knownFail ? "FIXED" : "ok") : (BC_EXPECT[e].knownFail ? "KNOWN-FAIL" : "FAIL"), BC_EXPECT[e].why);
+        for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
+        printf("\n");
+        if (!ok && !BC_EXPECT[e].knownFail) bad++;
+    }
+    return bad;
 }
 int main() {
     work = calloc(1, 2 << 20);
@@ -78,5 +124,6 @@ int main() {
       float b4[] = {11, 29, 3.3f, 8.3f, 17, 197, 0, 0, -29, -11, 3.3f, 8.3f, 17, 197, 0, 0}; run("landed 17 before platform (too late, dies)", b4, 2, 0, 0, sd);
       float se[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
       float b5[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11, 29, 3.3f, 8.3f, 220, 400, 0, 0, -29, -11, 3.3f, 8.3f, 220, 400, 0, 0}; run("roof ends, platform after it", b5, 3, 0, 0, se); }
+    { int bad = boardCalls(); if (bad) { printf("%d board call scenario(s) FAILED\n", bad); return 1; } }
     return 0;
 }
