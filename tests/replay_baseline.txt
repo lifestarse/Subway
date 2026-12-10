@@ -1,115 +1,115 @@
-surprise.f591.now            act=. alive=0   logged=0   score=0.0 plan:
-surprise.f591.prev           act=. alive=200 logged=200 score=154.2 plan: R@0.90 U@1.95 U@3.60
-flyover.f2238.s2199          act=. alive=200 logged=-1  score=123.8 plan: D@0.60 U@1.10 D@1.55 R@1.90 D@4.15
-flyover.f2238.s2217          act=. alive=200 logged=-1  score=120.7 plan: D@0.30 R@1.60 D@3.85 U@4.70
-flyover.f2238.s2229          act=. alive=200 logged=-1  score=121.3 plan: D@0.10 R@1.40 D@3.65 U@4.50
-flyover.f3108.s3069          act=. alive=200 logged=-1  score=191.2 plan: L@0.05 R@3.75 U@3.80 L@4.50
-flyover.f3108.s3087          act=. alive=200 logged=-1  score=130.4 plan: R@3.45 U@3.50 L@4.20
-flyover.f3108.s3099          act=. alive=200 logged=-1  score=127.7 plan: L@0.10 R@0.50 R@2.00 U@3.20 L@4.00
-flyover.f3558.s3438          act=. alive=200 logged=-1  score=158.9 plan: R@0.35 U@1.40 L@1.95 D@2.80 L@3.35 U@4.00 R@4.50
-flyover.f3558.s3456          act=L alive=200 logged=-1  score=138.8 plan: L@0.00 U@1.90 R@2.10 R@2.40 D@3.75 L@3.80 R@3.95
-flyover.f3558.s3468          act=. alive=5   logged=-1  score=4.9 plan:
-surprise.f7104.now           act=. alive=0   logged=0   score=0.0 plan:
-surprise.f7104.prev          act=. alive=200 logged=200 score=133.2 plan: U@0.65 U@1.55 U@2.60 L@2.65 R@3.35 L@3.90
-flyover.f9771.s9732          act=. alive=200 logged=-1  score=206.5 plan: L@0.50 R@1.45 L@2.00 U@3.25 R@3.30 U@4.15
-flyover.f9771.s9750          act=. alive=200 logged=-1  score=206.5 plan: L@0.20 R@1.15 L@1.70 U@2.95 R@3.00 U@3.85
-flyover.f9771.s9762          act=L alive=200 logged=-1  score=206.0 plan: L@0.00 R@0.95 L@1.50 U@2.75 R@2.80 U@3.65 U@4.55
-flyover.f18225.s18186        act=. alive=200 logged=-1  score=157.6 plan: L@0.25 D@0.35 U@0.75 D@1.00 U@1.80 R@1.85 R@2.65 L@2.85 U@3.10 D@3.30 L@3.45 R@3.60
-flyover.f18225.s18204        act=L alive=200 logged=-1  score=151.7 plan: L@0.00 D@0.10 R@0.40 L@0.45 U@0.50 D@0.70 R@1.00 U@2.70 D@2.90 L@3.00 R@3.20 L@3.35
-flyover.f18225.s18216        act=D alive=200 logged=-1  score=142.5 plan: D@0.00 R@0.05 L@0.15 U@0.55 D@0.65 R@0.80 U@2.50 D@2.70 L@2.80 R@3.00 L@3.15 D@3.60
-surprise.f18231.now          act=. alive=0   logged=0   score=0.0 plan:
-surprise.f18231.prev         act=D alive=200 logged=200 score=106.2 plan: D@0.00 U@2.15
-flyover.f18996.s18900        act=. alive=200 logged=-1  score=157.9 plan: R@1.00 U@1.05 L@1.60 D@2.05 L@2.55 R@3.90
-flyover.f18996.s18918        act=. alive=200 logged=-1  score=157.6 plan: R@0.70 U@0.75 L@1.30 D@1.75 L@2.25 R@3.60 R@3.85
-flyover.f18996.s18930        act=L alive=200 logged=-1  score=127.0 plan: L@0.00 R@0.80 R@1.05 L@2.30 D@2.70
-flyover.f20160.s20121        act=. alive=200 logged=-1  score=206.1 plan: U@0.25 U@1.15 D@1.80 U@2.35 D@2.65 D@3.25
-flyover.f20160.s20139        act=. alive=200 logged=-1  score=217.1 plan: U@0.15 D@0.55 U@0.85 D@1.50 L@2.10 R@2.35 D@2.95 L@4.20 U@4.35
-flyover.f20160.s20151        act=. alive=200 logged=-1  score=218.7 plan: D@0.30 U@0.55 L@1.90 R@2.15 D@2.75 L@4.00 U@4.15
-flyover.f22206.s22167        act=. alive=200 logged=-1  score=172.0 plan: U@0.40 L@0.45 R@1.35 D@1.55 L@2.25 L@2.95 U@3.55
-flyover.f22206.s22185        act=. alive=200 logged=-1  score=168.4 plan: U@0.10 L@0.15 R@1.05 D@1.25 L@2.00 L@2.65 U@3.25
-flyover.f22206.s22197        act=. alive=200 logged=-1  score=170.8 plan: D@0.15 R@0.20 U@0.55 L@1.80 L@2.45 U@3.05
-flyover.f25170.s25131        act=. alive=200 logged=-1  score=201.6 plan: L@0.10 L@0.40 D@0.50 R@0.80 D@1.00 L@1.80 D@2.10 U@2.60 U@3.55
-flyover.f25170.s25149        act=. alive=200 logged=-1  score=200.0 plan: L@0.10 D@0.20 R@0.50 D@0.70 L@1.50 D@1.80 U@2.30 U@3.25
-flyover.f25170.s25161        act=D alive=200 logged=-1  score=197.2 plan: D@0.00 R@0.30 D@0.50 L@1.30 D@1.60 U@2.10 U@3.05
-flyover.f26976.s26937        act=. alive=200 logged=-1  score=153.4 plan: L@0.25 L@0.65 U@1.10 R@1.25 R@1.50 U@2.35 L@2.40 U@3.95
-flyover.f26976.s26955        act=. alive=200 logged=-1  score=154.3 plan: L@0.15 D@0.25 L@0.40 U@0.80 R@0.95 R@1.20 U@2.05 L@2.10 U@3.75
-flyover.f26976.s26967        act=. alive=200 logged=-1  score=153.8 plan: D@0.10 L@0.20 U@0.60 R@0.75 R@1.00 U@1.85 L@1.90 U@3.60 D@4.65
-surprise.f27417.now          act=. alive=0   logged=0   score=0.0 plan:
-surprise.f27417.prev         act=. alive=200 logged=200 score=103.5 plan: L@0.50 R@1.40 L@2.05 U@3.05 U@4.60
-flyover.f29643.s29604        act=L alive=200 logged=-1  score=205.5 plan: L@0.00 R@0.55 D@0.60 L@0.75 D@1.20 U@1.65 R@1.70 R@1.95 U@3.25 D@3.40 U@3.95 D@4.10
-flyover.f29643.s29622        act=. alive=200 logged=-1  score=204.4 plan: R@0.20 D@0.30 L@0.50 D@0.90 U@1.35 R@1.80 R@2.05 U@2.95 D@3.10 U@3.65 D@3.80 L@4.35
-flyover.f29643.s29634        act=R alive=200 logged=-1  score=204.1 plan: R@0.00 D@0.10 L@0.30 D@0.70 U@1.15 R@1.60 R@1.85 U@2.75 D@2.90 U@3.45 D@3.60 L@4.15
-flyover.f31368.s31272        act=. alive=200 logged=-1  score=189.5 plan: D@0.75 L@1.25 U@1.45 L@2.20 R@3.10 R@3.35 U@3.90 L@3.95
-flyover.f31368.s31290        act=. alive=200 logged=-1  score=192.2 plan: D@0.45 L@0.95 U@1.15 L@1.90 R@2.80 R@3.05 U@3.60 L@3.65 L@4.95
-flyover.f31368.s31302        act=L alive=5   logged=-1  score=0.5 plan: L@0.00
-flyover.f31536.s31497        act=. alive=200 logged=-1  score=170.7 plan: U@0.10 L@0.15 U@1.15 D@1.70 U@1.90 D@2.35 D@2.90 U@3.20 D@3.40 U@4.00 D@4.20 L@4.45
-flyover.f31536.s31515        act=. alive=200 logged=-1  score=167.4 plan: U@1.05 D@1.40 U@1.60 D@2.05 D@2.60 U@2.90 D@3.10 U@3.70 D@3.90 L@4.15 D@4.35
-flyover.f31536.s31527        act=. alive=200 logged=-1  score=163.5 plan: U@0.75 D@1.20 U@1.40 D@1.85 D@2.40 U@2.70 D@2.90 U@3.50 D@3.70 L@3.95 D@4.15
-flyover.f31656.s31617        act=U alive=200 logged=-1  score=207.1 plan: U@0.00 L@2.45 D@2.65 R@3.40 D@3.60 R@4.35
-flyover.f31656.s31635        act=. alive=200 logged=-1  score=207.5 plan: L@2.15 D@2.35 R@3.10 D@3.30 R@4.05
-flyover.f31656.s31647        act=. alive=200 logged=-1  score=212.6 plan: L@1.95 D@2.15 R@2.90 D@3.10 R@3.85
-boardcall.f43572             act=. alive=9   logged=9   score=8.2 plan: L@0.05
-surprise.f46056.now          act=. alive=1   logged=1   score=1.0 plan:
-surprise.f46056.prev         act=L alive=200 logged=200 score=97.0 plan: L@0.00 R@0.70 L@1.30 L@2.10 D@2.30 R@3.10 U@3.30 L@4.05 U@4.55
-boardcall.f46059             act=. alive=0   logged=0   score=0.0 plan:
-surprise.f48111.now          act=. alive=1   logged=1   score=1.6 plan:
-surprise.f48111.prev         act=L alive=200 logged=200 score=137.9 plan: L@0.00 U@0.15 R@1.45 U@1.85 L@2.20 L@2.45 D@2.60 R@3.95 D@4.05 U@4.50 R@4.65
-boardcall.f48114             act=. alive=0   logged=0   score=0.0 plan:
-surprise.f57519.now          act=. alive=0   logged=0   score=0.0 plan:
-surprise.f57519.prev         act=. alive=200 logged=200 score=119.3 plan: D@0.05 U@0.35 L@0.40 D@0.60 L@0.70 U@1.60 R@1.65 D@2.55 R@2.60 L@2.80 U@3.00
-boardcall.f57522             act=. alive=0   logged=0   score=0.0 plan:
-surprise.f69534.now          act=. alive=0   logged=0   score=0.0 plan:
-surprise.f69534.prev         act=R alive=200 logged=200 score=128.6 plan: R@0.00 L@0.10 D@3.10 U@3.50 R@3.90
-surprise.f73584.now          act=L alive=4   logged=4   score=-2.7 plan: L@0.00
-surprise.f73584.prev         act=R alive=200 logged=200 score=142.4 plan: R@0.00 U@0.25 R@0.40 U@1.25 L@1.30 L@2.25 U@3.05 R@3.10 L@3.40 U@4.35
-boardcall.f73587             act=. alive=3   logged=3   score=-3.0 plan:
-surprise.f76281.now          act=. alive=2   logged=2   score=2.0 plan:
-surprise.f76281.prev         act=L alive=200 logged=200 score=104.9 plan: L@0.00 U@0.20 R@0.25 L@1.95 L@2.20 R@2.40 R@2.65 L@3.10 L@3.35 R@3.80 R@4.05
-boardcall.f76284             act=. alive=1   logged=1   score=1.0 plan:
-surprise.f105654.now         act=L alive=6   logged=6   score=-0.6 plan: L@0.00
-surprise.f105654.prev        act=R alive=200 logged=200 score=130.4 plan: R@0.00 L@0.05 U@0.15 R@0.20 U@1.40 R@1.70 L@2.55 U@2.90 R@3.70
-boardcall.f105657            act=. alive=5   logged=5   score=-1.0 plan:
-surprise.f110544.now         act=. alive=200 logged=0   score=125.6 plan: L@0.25 D@0.45 R@1.25 U@1.40 R@2.20 U@3.65 L@3.70 L@3.95
-surprise.f110544.prev        act=R alive=200 logged=200 score=104.9 plan: R@0.00 L@0.30 D@0.50 R@1.30 U@1.45 L@2.25 D@2.75
-surprise.f124674.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f124674.prev        act=. alive=200 logged=200 score=99.0 plan: R@0.45 R@1.95 U@2.15 L@2.70 D@3.15
-surprise.f124779.now         act=. alive=1   logged=1   score=-5.0 plan:
-surprise.f124779.prev        act=R alive=200 logged=200 score=117.5 plan: R@0.00 R@0.20 U@0.40 L@0.95 D@1.35 R@2.60
-boardcall.f124782            act=. alive=0   logged=0   score=0.0 plan:
-surprise.f125109.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f125109.prev        act=. alive=200 logged=200 score=143.4 plan: U@1.25 L@1.30 D@1.45 R@1.65 U@1.95 R@2.00 U@3.20 L@3.25 D@3.40 U@3.95 D@4.10 L@4.20
-surprise.f125907.now         act=R alive=9   logged=9   score=2.3 plan: R@0.00
-surprise.f125907.prev        act=L alive=200 logged=200 score=125.4 plan: L@0.00 U@0.15 D@0.40 U@0.65 R@0.90 U@1.80 L@2.00
-surprise.f127674.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f127674.prev        act=. alive=2   logged=200 score=2.0 plan:
-surprise.f133179.now         act=. alive=5   logged=5   score=-1.0 plan:
-surprise.f133179.prev        act=. alive=200 logged=200 score=204.5 plan: R@0.50 U@0.70 L@0.85 D@0.95 U@1.35 R@1.40 R@1.65 U@2.80 D@2.95 L@3.15 U@4.55 D@4.90
-boardcall.f133182            act=. alive=4   logged=4   score=-2.0 plan:
-surprise.f134949.now         act=. alive=7   logged=7   score=5.2 plan:
-surprise.f134949.prev        act=D alive=200 logged=200 score=168.3 plan: D@0.00 L@0.25 R@0.90 L@1.55 D@2.05 R@2.60 D@2.80
-boardcall.f134952            act=. alive=6   logged=6   score=3.6 plan:
-surprise.f136842.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f136842.prev        act=R alive=200 logged=200 score=140.3 plan: R@0.00 U@0.95 U@2.20 R@2.50 L@3.35 U@3.75 L@4.55
-surprise.f151068.now         act=R alive=4   logged=4   score=-2.7 plan: R@0.00
-surprise.f151068.prev        act=R alive=5   logged=200 score=-1.7 plan: R@0.00
-boardcall.f151071            act=. alive=0   logged=0   score=0.0 plan:
-surprise.f154071.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f154071.prev        act=D alive=200 logged=200 score=138.7 plan: D@0.00 R@0.10 U@0.30 L@0.40 U@1.30 R@1.50 L@1.65 U@2.95 U@4.15 R@4.60 R@4.85
-surprise.f185925.now         act=. alive=11  logged=11  score=5.0 plan:
-surprise.f185925.prev        act=R alive=200 logged=200 score=108.4 plan: R@0.00 U@0.10 R@0.15 U@1.00 U@1.90 L@1.95 R@2.65
-boardcall.f185931            act=. alive=9   logged=9   score=12.0 plan:
-surprise.f186333.now         act=. alive=1   logged=1   score=-5.0 plan:
-surprise.f186333.prev        act=R alive=200 logged=200 score=140.2 plan: R@0.00 U@0.05 L@0.20 U@1.10 R@1.45 R@1.70 U@3.15 D@3.30 L@3.50 U@3.75 L@3.90 D@4.00
-boardcall.f186336            act=. alive=0   logged=0   score=0.0 plan:
-surprise.f193362.now         act=. alive=6   logged=6   score=6.0 plan:
-surprise.f193362.prev        act=L alive=200 logged=200 score=141.5 plan: L@0.00 L@0.25 U@0.75 R@0.90 R@1.15 U@2.05 L@2.15 U@3.10 D@3.65 U@3.90
-boardcall.f193365            act=. alive=5   logged=5   score=-1.0 plan:
-surprise.f199203.now         act=R alive=1   logged=1   score=0.9 plan: R@0.00
-surprise.f199203.prev        act=. alive=200 logged=200 score=157.6 plan: U@0.95 U@2.05 L@2.15 U@3.00 L@3.25 U@4.10
-surprise.f207978.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f207978.prev        act=D alive=200 logged=200 score=155.1 plan: D@0.00 L@0.45 U@0.80 L@0.85 D@1.00 R@2.15 U@2.55 R@2.75 L@4.30
-surprise.f230442.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f230442.prev        act=D alive=200 logged=200 score=134.5 plan: D@0.00 U@0.50 D@0.80 U@1.35 R@1.40 U@2.80 R@2.85 L@3.80 L@4.05 D@4.30 U@4.55
-surprise.f255837.now         act=. alive=0   logged=0   score=0.0 plan:
-surprise.f255837.prev        act=R alive=200 logged=200 score=122.9 plan: R@0.00 R@0.15 U@0.40 L@0.90 U@1.35 R@2.00 U@2.65 U@3.70 L@3.75 L@4.00
+surprise.f591.now            act=. alive=0   logged=0   score=0.0 cause=5/5 plan:
+surprise.f591.prev           act=. alive=200 logged=200 score=154.2 cause=0/0 plan: R@0.90 U@1.95 U@3.60
+flyover.f2238.s2199          act=. alive=200 logged=-1  score=123.8 cause=0/0 plan: D@0.60 U@1.10 D@1.55 R@1.90 D@4.15
+flyover.f2238.s2217          act=. alive=200 logged=-1  score=120.7 cause=0/0 plan: D@0.30 R@1.60 D@3.85 U@4.70
+flyover.f2238.s2229          act=. alive=200 logged=-1  score=121.3 cause=0/0 plan: D@0.10 R@1.40 D@3.65 U@4.50
+flyover.f3108.s3069          act=. alive=200 logged=-1  score=191.2 cause=0/0 plan: L@0.05 R@3.75 U@3.80 L@4.50
+flyover.f3108.s3087          act=. alive=200 logged=-1  score=130.4 cause=0/0 plan: R@3.45 U@3.50 L@4.20
+flyover.f3108.s3099          act=. alive=200 logged=-1  score=127.7 cause=0/0 plan: L@0.10 R@0.50 R@2.00 U@3.20 L@4.00
+flyover.f3558.s3438          act=. alive=200 logged=-1  score=158.9 cause=0/0 plan: R@0.35 U@1.40 L@1.95 D@2.80 L@3.35 U@4.00 R@4.50
+flyover.f3558.s3456          act=L alive=200 logged=-1  score=138.8 cause=0/0 plan: L@0.00 U@1.90 R@2.10 R@2.40 D@3.75 L@3.80 R@3.95
+flyover.f3558.s3468          act=. alive=5   logged=-1  score=4.9 cause=1/1 plan:
+surprise.f7104.now           act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f7104.prev          act=. alive=200 logged=200 score=133.2 cause=0/0 plan: U@0.65 U@1.55 U@2.60 L@2.65 R@3.35 L@3.90
+flyover.f9771.s9732          act=. alive=200 logged=-1  score=206.5 cause=0/0 plan: L@0.50 R@1.45 L@2.00 U@3.25 R@3.30 U@4.15
+flyover.f9771.s9750          act=. alive=200 logged=-1  score=206.5 cause=0/0 plan: L@0.20 R@1.15 L@1.70 U@2.95 R@3.00 U@3.85
+flyover.f9771.s9762          act=L alive=200 logged=-1  score=206.0 cause=0/0 plan: L@0.00 R@0.95 L@1.50 U@2.75 R@2.80 U@3.65 U@4.55
+flyover.f18225.s18186        act=. alive=200 logged=-1  score=157.6 cause=0/0 plan: L@0.25 D@0.35 U@0.75 D@1.00 U@1.80 R@1.85 R@2.65 L@2.85 U@3.10 D@3.30 L@3.45 R@3.60
+flyover.f18225.s18204        act=L alive=200 logged=-1  score=151.7 cause=0/0 plan: L@0.00 D@0.10 R@0.40 L@0.45 U@0.50 D@0.70 R@1.00 U@2.70 D@2.90 L@3.00 R@3.20 L@3.35
+flyover.f18225.s18216        act=D alive=200 logged=-1  score=142.5 cause=0/0 plan: D@0.00 R@0.05 L@0.15 U@0.55 D@0.65 R@0.80 U@2.50 D@2.70 L@2.80 R@3.00 L@3.15 D@3.60
+surprise.f18231.now          act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f18231.prev         act=D alive=200 logged=200 score=106.2 cause=0/0 plan: D@0.00 U@2.15
+flyover.f18996.s18900        act=. alive=200 logged=-1  score=157.9 cause=0/0 plan: R@1.00 U@1.05 L@1.60 D@2.05 L@2.55 R@3.90
+flyover.f18996.s18918        act=. alive=200 logged=-1  score=157.6 cause=0/0 plan: R@0.70 U@0.75 L@1.30 D@1.75 L@2.25 R@3.60 R@3.85
+flyover.f18996.s18930        act=L alive=200 logged=-1  score=127.0 cause=0/0 plan: L@0.00 R@0.80 R@1.05 L@2.30 D@2.70
+flyover.f20160.s20121        act=. alive=200 logged=-1  score=206.1 cause=0/0 plan: U@0.25 U@1.15 D@1.80 U@2.35 D@2.65 D@3.25
+flyover.f20160.s20139        act=. alive=200 logged=-1  score=217.1 cause=0/0 plan: U@0.15 D@0.55 U@0.85 D@1.50 L@2.10 R@2.35 D@2.95 L@4.20 U@4.35
+flyover.f20160.s20151        act=. alive=200 logged=-1  score=218.7 cause=0/0 plan: D@0.30 U@0.55 L@1.90 R@2.15 D@2.75 L@4.00 U@4.15
+flyover.f22206.s22167        act=. alive=200 logged=-1  score=172.0 cause=0/0 plan: U@0.40 L@0.45 R@1.35 D@1.55 L@2.25 L@2.95 U@3.55
+flyover.f22206.s22185        act=. alive=200 logged=-1  score=168.4 cause=0/0 plan: U@0.10 L@0.15 R@1.05 D@1.25 L@2.00 L@2.65 U@3.25
+flyover.f22206.s22197        act=. alive=200 logged=-1  score=170.8 cause=0/0 plan: D@0.15 R@0.20 U@0.55 L@1.80 L@2.45 U@3.05
+flyover.f25170.s25131        act=. alive=200 logged=-1  score=201.6 cause=0/0 plan: L@0.10 L@0.40 D@0.50 R@0.80 D@1.00 L@1.80 D@2.10 U@2.60 U@3.55
+flyover.f25170.s25149        act=. alive=200 logged=-1  score=200.0 cause=0/0 plan: L@0.10 D@0.20 R@0.50 D@0.70 L@1.50 D@1.80 U@2.30 U@3.25
+flyover.f25170.s25161        act=D alive=200 logged=-1  score=197.2 cause=0/0 plan: D@0.00 R@0.30 D@0.50 L@1.30 D@1.60 U@2.10 U@3.05
+flyover.f26976.s26937        act=. alive=200 logged=-1  score=153.4 cause=0/0 plan: L@0.25 L@0.65 U@1.10 R@1.25 R@1.50 U@2.35 L@2.40 U@3.95
+flyover.f26976.s26955        act=. alive=200 logged=-1  score=154.3 cause=0/0 plan: L@0.15 D@0.25 L@0.40 U@0.80 R@0.95 R@1.20 U@2.05 L@2.10 U@3.75
+flyover.f26976.s26967        act=. alive=200 logged=-1  score=153.8 cause=0/0 plan: D@0.10 L@0.20 U@0.60 R@0.75 R@1.00 U@1.85 L@1.90 U@3.60 D@4.65
+surprise.f27417.now          act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f27417.prev         act=. alive=200 logged=200 score=103.5 cause=0/0 plan: L@0.50 R@1.40 L@2.05 U@3.05 U@4.60
+flyover.f29643.s29604        act=L alive=200 logged=-1  score=205.5 cause=0/0 plan: L@0.00 R@0.55 D@0.60 L@0.75 D@1.20 U@1.65 R@1.70 R@1.95 U@3.25 D@3.40 U@3.95 D@4.10
+flyover.f29643.s29622        act=. alive=200 logged=-1  score=204.4 cause=0/0 plan: R@0.20 D@0.30 L@0.50 D@0.90 U@1.35 R@1.80 R@2.05 U@2.95 D@3.10 U@3.65 D@3.80 L@4.35
+flyover.f29643.s29634        act=R alive=200 logged=-1  score=204.1 cause=0/0 plan: R@0.00 D@0.10 L@0.30 D@0.70 U@1.15 R@1.60 R@1.85 U@2.75 D@2.90 U@3.45 D@3.60 L@4.15
+flyover.f31368.s31272        act=. alive=200 logged=-1  score=189.5 cause=0/0 plan: D@0.75 L@1.25 U@1.45 L@2.20 R@3.10 R@3.35 U@3.90 L@3.95
+flyover.f31368.s31290        act=. alive=200 logged=-1  score=192.2 cause=0/0 plan: D@0.45 L@0.95 U@1.15 L@1.90 R@2.80 R@3.05 U@3.60 L@3.65 L@4.95
+flyover.f31368.s31302        act=L alive=5   logged=-1  score=0.5 cause=1/1 plan: L@0.00
+flyover.f31536.s31497        act=. alive=200 logged=-1  score=170.7 cause=0/0 plan: U@0.10 L@0.15 U@1.15 D@1.70 U@1.90 D@2.35 D@2.90 U@3.20 D@3.40 U@4.00 D@4.20 L@4.45
+flyover.f31536.s31515        act=. alive=200 logged=-1  score=167.4 cause=0/0 plan: U@1.05 D@1.40 U@1.60 D@2.05 D@2.60 U@2.90 D@3.10 U@3.70 D@3.90 L@4.15 D@4.35
+flyover.f31536.s31527        act=. alive=200 logged=-1  score=163.5 cause=0/0 plan: U@0.75 D@1.20 U@1.40 D@1.85 D@2.40 U@2.70 D@2.90 U@3.50 D@3.70 L@3.95 D@4.15
+flyover.f31656.s31617        act=U alive=200 logged=-1  score=207.1 cause=0/0 plan: U@0.00 L@2.45 D@2.65 R@3.40 D@3.60 R@4.35
+flyover.f31656.s31635        act=. alive=200 logged=-1  score=207.5 cause=0/0 plan: L@2.15 D@2.35 R@3.10 D@3.30 R@4.05
+flyover.f31656.s31647        act=. alive=200 logged=-1  score=212.6 cause=0/0 plan: L@1.95 D@2.15 R@2.90 D@3.10 R@3.85
+boardcall.f43572             act=. alive=9   logged=9   score=8.2 cause=6/2 plan: L@0.05
+surprise.f46056.now          act=. alive=1   logged=1   score=1.0 cause=2/2 plan:
+surprise.f46056.prev         act=L alive=200 logged=200 score=97.0 cause=0/0 plan: L@0.00 R@0.70 L@1.30 L@2.10 D@2.30 R@3.10 U@3.30 L@4.05 U@4.55
+boardcall.f46059             act=. alive=0   logged=0   score=0.0 cause=2/2 plan:
+surprise.f48111.now          act=. alive=1   logged=1   score=1.6 cause=20/4 plan:
+surprise.f48111.prev         act=L alive=200 logged=200 score=137.9 cause=0/0 plan: L@0.00 U@0.15 R@1.45 U@1.85 L@2.20 L@2.45 D@2.60 R@3.95 D@4.05 U@4.50 R@4.65
+boardcall.f48114             act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f57519.now          act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f57519.prev         act=. alive=200 logged=200 score=119.3 cause=0/0 plan: D@0.05 U@0.35 L@0.40 D@0.60 L@0.70 U@1.60 R@1.65 D@2.55 R@2.60 L@2.80 U@3.00
+boardcall.f57522             act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f69534.now          act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f69534.prev         act=R alive=200 logged=200 score=128.6 cause=0/0 plan: R@0.00 L@0.10 D@3.10 U@3.50 R@3.90
+surprise.f73584.now          act=L alive=4   logged=4   score=-2.7 cause=1/1 plan: L@0.00
+surprise.f73584.prev         act=R alive=200 logged=200 score=142.4 cause=0/0 plan: R@0.00 U@0.25 R@0.40 U@1.25 L@1.30 L@2.25 U@3.05 R@3.10 L@3.40 U@4.35
+boardcall.f73587             act=. alive=3   logged=3   score=-3.0 cause=1/1 plan:
+surprise.f76281.now          act=. alive=2   logged=2   score=2.0 cause=20/16 plan:
+surprise.f76281.prev         act=L alive=200 logged=200 score=104.9 cause=0/0 plan: L@0.00 U@0.20 R@0.25 L@1.95 L@2.20 R@2.40 R@2.65 L@3.10 L@3.35 R@3.80 R@4.05
+boardcall.f76284             act=. alive=1   logged=1   score=1.0 cause=16/16 plan:
+surprise.f105654.now         act=L alive=6   logged=6   score=-0.6 cause=1/1 plan: L@0.00
+surprise.f105654.prev        act=R alive=200 logged=200 score=130.4 cause=0/0 plan: R@0.00 L@0.05 U@0.15 R@0.20 U@1.40 R@1.70 L@2.55 U@2.90 R@3.70
+boardcall.f105657            act=. alive=5   logged=5   score=-1.0 cause=1/1 plan:
+surprise.f110544.now         act=. alive=200 logged=0   score=125.6 cause=0/0 plan: L@0.25 D@0.45 R@1.25 U@1.40 R@2.20 U@3.65 L@3.70 L@3.95
+surprise.f110544.prev        act=R alive=200 logged=200 score=104.9 cause=0/0 plan: R@0.00 L@0.30 D@0.50 R@1.30 U@1.45 L@2.25 D@2.75
+surprise.f124674.now         act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f124674.prev        act=. alive=200 logged=200 score=99.0 cause=0/0 plan: R@0.45 R@1.95 U@2.15 L@2.70 D@3.15
+surprise.f124779.now         act=. alive=1   logged=1   score=-5.0 cause=5/4 plan:
+surprise.f124779.prev        act=R alive=200 logged=200 score=117.5 cause=0/0 plan: R@0.00 R@0.20 U@0.40 L@0.95 D@1.35 R@2.60
+boardcall.f124782            act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f125109.now         act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f125109.prev        act=. alive=200 logged=200 score=143.4 cause=0/0 plan: U@1.25 L@1.30 D@1.45 R@1.65 U@1.95 R@2.00 U@3.20 L@3.25 D@3.40 U@3.95 D@4.10 L@4.20
+surprise.f125907.now         act=R alive=9   logged=9   score=2.3 cause=6/2 plan: R@0.00
+surprise.f125907.prev        act=L alive=200 logged=200 score=125.4 cause=0/0 plan: L@0.00 U@0.15 D@0.40 U@0.65 R@0.90 U@1.80 L@2.00
+surprise.f127674.now         act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f127674.prev        act=. alive=2   logged=200 score=2.0 cause=37/36 plan:
+surprise.f133179.now         act=. alive=5   logged=5   score=-1.0 cause=6/2 plan:
+surprise.f133179.prev        act=. alive=200 logged=200 score=204.5 cause=0/0 plan: R@0.50 U@0.70 L@0.85 D@0.95 U@1.35 R@1.40 R@1.65 U@2.80 D@2.95 L@3.15 U@4.55 D@4.90
+boardcall.f133182            act=. alive=4   logged=4   score=-2.0 cause=6/2 plan:
+surprise.f134949.now         act=. alive=7   logged=7   score=5.2 cause=5/1 plan:
+surprise.f134949.prev        act=D alive=200 logged=200 score=168.3 cause=0/0 plan: D@0.00 L@0.25 R@0.90 L@1.55 D@2.05 R@2.60 D@2.80
+boardcall.f134952            act=. alive=6   logged=6   score=3.6 cause=5/1 plan:
+surprise.f136842.now         act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f136842.prev        act=R alive=200 logged=200 score=140.3 cause=0/0 plan: R@0.00 U@0.95 U@2.20 R@2.50 L@3.35 U@3.75 L@4.55
+surprise.f151068.now         act=R alive=4   logged=4   score=-2.7 cause=1/1 plan: R@0.00
+surprise.f151068.prev        act=R alive=5   logged=200 score=-1.7 cause=1/1 plan: R@0.00
+boardcall.f151071            act=. alive=0   logged=0   score=0.0 cause=32/32 plan:
+surprise.f154071.now         act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f154071.prev        act=D alive=200 logged=200 score=138.7 cause=0/0 plan: D@0.00 R@0.10 U@0.30 L@0.40 U@1.30 R@1.50 L@1.65 U@2.95 U@4.15 R@4.60 R@4.85
+surprise.f185925.now         act=. alive=11  logged=11  score=5.0 cause=2/2 plan:
+surprise.f185925.prev        act=R alive=200 logged=200 score=108.4 cause=0/0 plan: R@0.00 U@0.10 R@0.15 U@1.00 U@1.90 L@1.95 R@2.65
+boardcall.f185931            act=. alive=9   logged=9   score=12.0 cause=2/2 plan:
+surprise.f186333.now         act=. alive=1   logged=1   score=-5.0 cause=5/4 plan:
+surprise.f186333.prev        act=R alive=200 logged=200 score=140.2 cause=0/0 plan: R@0.00 U@0.05 L@0.20 U@1.10 R@1.45 R@1.70 U@3.15 D@3.30 L@3.50 U@3.75 L@3.90 D@4.00
+boardcall.f186336            act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f193362.now         act=. alive=6   logged=6   score=6.0 cause=1/1 plan:
+surprise.f193362.prev        act=L alive=200 logged=200 score=141.5 cause=0/0 plan: L@0.00 L@0.25 U@0.75 R@0.90 R@1.15 U@2.05 L@2.15 U@3.10 D@3.65 U@3.90
+boardcall.f193365            act=. alive=5   logged=5   score=-1.0 cause=1/1 plan:
+surprise.f199203.now         act=R alive=1   logged=1   score=0.9 cause=16/16 plan: R@0.00
+surprise.f199203.prev        act=. alive=200 logged=200 score=157.6 cause=0/0 plan: U@0.95 U@2.05 L@2.15 U@3.00 L@3.25 U@4.10
+surprise.f207978.now         act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f207978.prev        act=D alive=200 logged=200 score=155.1 cause=0/0 plan: D@0.00 L@0.45 U@0.80 L@0.85 D@1.00 R@2.15 U@2.55 R@2.75 L@4.30
+surprise.f230442.now         act=. alive=0   logged=0   score=0.0 cause=8/8 plan:
+surprise.f230442.prev        act=D alive=200 logged=200 score=134.5 cause=0/0 plan: D@0.00 U@0.50 D@0.80 U@1.35 R@1.40 U@2.80 R@2.85 L@3.80 L@4.05 D@4.30 U@4.55
+surprise.f255837.now         act=. alive=0   logged=0   score=0.0 cause=4/4 plan:
+surprise.f255837.prev        act=R alive=200 logged=200 score=122.9 cause=0/0 plan: R@0.00 R@0.15 U@0.40 L@0.90 U@1.35 R@2.00 U@2.65 U@3.70 L@3.75 L@4.00
 # cases 114  dies 46 (under 10 steps: 45)  logged 72, ok/dies differs from the log in 3

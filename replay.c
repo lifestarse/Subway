@@ -10,7 +10,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
 #define STEPS 200
 static const char *AN = ".LRUD";
 static int rd(float *v, int n) { int i; for (i = 0; i < n; i++) if (scanf("%f", &v[i]) != 1) return -1; return 0; }
-int main(void) {
+int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slack) and st[56] (frame margin) forced on every case, to see what the margins change */
     char *work = malloc(2 << 20), name[256], line[256]; int nCase = 0, nDie = 0, nBoard = 0, nKnown = 0, nDiff = 0;
     /* sized to the bot's own limits (bot.ts: MAXB 700 boxes, MAXR 24 ramps, MAXC 500 coins) with room to spare */
     enum { NB = 1024, NR = 64, NC = 1024 };
@@ -24,13 +24,16 @@ int main(void) {
             fprintf(stderr, "skipped %s: st %d boxes %d ramps %d coins %d curve %d over the limits\n", name, nst, nb, nr, nc, ncin); continue; }
         if (rd(sraw, nst) || rd(bx, nb * 8) || rd(rp, nr * 4) || rd(cn, nc * 4) || rd(cin, ncin)) { fprintf(stderr, "bad case %s\n", name); return 2; }
         if (st_pad(st, sraw, nst)) { fprintf(stderr, "%s: st has %d fields, format not known\n", name, nst); return 2; }
+        if (argc > 1) st[55] = (float)atof(argv[1]);
+        if (argc > 2) st[56] = (float)atof(argv[2]);
+        st[54] = 0;   /* the game's time budget (format 55): a replay searches in full, so its result does not depend on the machine */
         /* a fresh work buffer for every case: the planner must not depend on what the call before left in it. The jump
            curve lives at 1 MB (planner.c, cin); snaps logged before it was recorded have none: cin[0] = 0, no curve */
         memset(work, 0, 2 << 20); if (ncin) memcpy(work + (1 << 20), cin, ncin * sizeof(float));
         plan(bx, nb, rp, nr, cn, nc, st, work);
         nCase++; if (out[1] < STEPS) nDie++; if (out[1] < 10) nBoard++;
         if (logged >= 0) { nKnown++; if ((logged >= STEPS) != (out[1] >= STEPS)) nDiff++; }
-        printf("%-28s act=%c alive=%-3d logged=%-3d score=%.1f plan:", name, AN[out[0]], out[1], logged, out[4] / 10.0);
+        printf("%-28s act=%c alive=%-3d logged=%-3d score=%.1f cause=%d/%d plan:", name, AN[out[0]], out[1], logged, out[4] / 10.0, out[44], out[46]);   /* cause: planner.c out[44] / out[46], DK_* of a dead end (8 = ceiling only: no board) */
         for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
         printf("\n");
     }

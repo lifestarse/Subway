@@ -53,15 +53,63 @@ static int boardCalls(void) {
         const BCSnap *c = &BC_SNAPS[k]; int e = -1, ok, i;
         for (j = 0; j < (int)(sizeof BC_EXPECT / sizeof BC_EXPECT[0]); j++) if (BC_EXPECT[j].f == c->f) e = j;
         if (e < 0 || st_pad(st, c->st, c->nst)) { printf("board call f%d: no expectation or bad st\n", c->f); bad++; continue; }
+        st[54] = 0;   /* no time budget: the scenarios check the search, not the machine */
         memset(work, 0, 2 << 20); if (c->ncin) memcpy(work + (1 << 20), c->cin, c->ncin * sizeof(float));   /* a clean buffer: stale states must not decide */
         plan(c->bx, c->nb, c->rp, c->nr, c->cn, c->nc, st, work);
         ok = BC_EXPECT[e].expect == FALSE_CALL ? out[1] >= 60 : out[1] < 10;   /* a real hit has to read "no way out" as the board call does (alive < 10, bot.ts) */
-        printf("board call f%-6d %-10s alive=%-3d (logged %d) %-10s %s  plan:", c->f, BC_EXPECT[e].expect == FALSE_CALL ? "false" : "real hit", out[1], c->logged,
+        printf("board call f%-6d %-10s alive=%-3d (logged %d) cause=%-3d/%-3d %-10s %s  plan:", c->f, BC_EXPECT[e].expect == FALSE_CALL ? "false" : "real hit", out[1], c->logged, out[44], out[46],
                ok ? (BC_EXPECT[e].knownFail ? "FIXED" : "ok") : (BC_EXPECT[e].knownFail ? "KNOWN-FAIL" : "FAIL"), BC_EXPECT[e].why);
         for (i = 0; i < out[3]; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
         printf("\n");
         if (!ok && !BC_EXPECT[e].knownFail) bad++;
     }
+    return bad;
+}
+/* What the bot's fault guards take from the planner (bot.ts): the state predicted after the first step (out[34..43]), the time budget
+   (st[54], out[31..33]) and the count of boxes a full step list left out (out[30]) */
+static int guards(void) {
+    int *out = (int *)work, bad = 0, i, a; float *pr = (float *)(out + 36);
+    float s[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99}, *st;
+    static const char *what[] = {"none", "L", "R", "U", "D"};
+    struct { const char *n; float b[8]; } cs[] = { {"jump blocker @30", {-9.4f, 9.4f, -0.4f, 11.6f, 30, 32, 0, 0}}, {"roll bar @25", {-9.7f, 9.7f, 10.4f, 29.2f, 25, 27, 0, 0}},
+        {"train lane0 @40", {-8.5f, 8.5f, 1.2f, 29.2f, 40, 600, 0, 0}}, {"open track", {-8.5f, 8.5f, 1.2f, 29.2f, 1500, 1600, 0, 0}} };
+    for (i = 0; i < 4; i++) {
+        int ok; st = padN(s, 20); a = plan(cs[i].b, 1, 0, 0, 0, 0, st, work);
+        ok = out[34] == 1 && (a == 3 ? pr[3] == 1 && pr[1] > 0 && pr[0] > 0.2f :
+                              a == 4 ? pr[5] > 0 && pr[3] == 0 :
+                              a == 1 || a == 2 ? pr[7] > 0 && (a == 1 ? pr[2] < 0 && pr[2] > -20 : pr[2] > 0 && pr[2] < 20) :
+                              pr[3] == 0 && pr[2] == 0 && pr[6] == 1);
+        printf("guard: prediction after %-18s act=%-4s y=%.1f vy=%.1f x=%.1f air=%.0f dive=%.0f roll=%.0f lane=%.0f lc=%.0f  %s\n", cs[i].n, what[a], pr[0], pr[1], pr[2], pr[3], pr[4], pr[5], pr[6], pr[7], ok ? "ok" : "FAILED");
+        if (!ok) bad++;
+    }
+    /* no budget: never stopped; a budget of 1 us stops at the first step check (only where the planner has a clock: arm64) */
+    st = padN(s, 20); plan(cs[2].b, 1, 0, 0, 0, 0, st, work);
+    if (out[31] || out[32] < 1 || out[32] > 2) { printf("guard: no budget, yet out[31]=%d out[32]=%d FAILED\n", out[31], out[32]); bad++; }
+    stFull[54] = 0.001f; plan(cs[2].b, 1, 0, 0, 0, 0, stFull, work); stFull[54] = 0;
+    if (out[33] >= 0) { int ok = out[31] == 1 && out[32] == 1 && out[1] >= 1; printf("guard: budget 1us: cut at step %d, passes %d, alive %d, %d us  %s\n", out[31], out[32], out[1], out[33], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    else printf("guard: no clock on this target, budget not tested\n");
+    /* the cause of a dead end (out[44..46]): falling under a tunnel roof that only the head margin reaches is DK_HEAD (8) and nothing else
+       (the bot calls no board for it); a wall across all lanes is not */
+    { float sc[20] = {1, 0, 0, 60.7f, -20, 1, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99}, roof[8] = {-30, 30, 70, 92, -50, 600, 0, 0}, wall[8] = {-30, 30, 1.2f, 29.2f, 12, 300, 0, 0}; int ok;
+      st = padN(sc, 20); plan(roof, 1, 0, 0, 0, 0, st, work); ok = out[1] < 10 && out[44] == 8 && out[45] > 0 && out[46] == 8;
+      printf("guard: cause under a ceiling: alive %d cause %d n %d best %d  %s\n", out[1], out[44], out[45], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      st = padN(s, 20); plan(wall, 1, 0, 0, 0, 0, st, work); ok = out[1] < 10 && (out[44] & 1) && !(out[44] & 8) && out[46];
+      printf("guard: cause at a wall: alive %d cause %d n %d best %d  %s\n", out[1], out[44], out[45], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++;
+      /* an overhead bar across all lanes still ahead, no press possible: its front arrives, a frontal hit and not a ceiling (no board skip) */
+      { float zs[3] = {2, 6, 10}; int k; for (k = 0; k < 3; k++) { float bar[8] = {-30, 30, 10.4f, 29.2f, zs[k], zs[k] + 2, 0, 0};
+          st = padN(s, 20); st[11] = 0; plan(bar, 1, 0, 0, 0, 0, st, work); ok = out[1] < 10 && out[44] && !(out[44] & 8) && !(out[46] & 8);
+          printf("guard: cause at an overhead bar @%.0f, no press: alive %d cause %d best %d  %s\n", zs[k], out[1], out[44], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++; } }
+      st = padN(s, 20); plan(cs[3].b, 1, 0, 0, 0, 0, st, work); ok = out[1] >= 200 && out[44] == 0 && out[45] == 0;
+      printf("guard: no cause on a way that does not end: cause %d  %s\n", out[44], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    /* the margins (st[55], st[56]) only mark steps: the same scenarios live as long with two steps of slack and the frame margin, and the
+       plan that has to pass a train's front close (a press at the last step) counts at least as many marked steps */
+    for (i = 0; i < 3; i++) { int a1, t1, a2, t2, ok, *hdr = (int *)(work + 256);
+      st = padN(s, 20); plan(cs[i].b, 1, 0, 0, 0, 0, st, work); a1 = out[1]; t1 = hdr[3];
+      st = padN(s, 20); st[55] = 2; st[56] = 1; plan(cs[i].b, 1, 0, 0, 0, 0, st, work); a2 = out[1]; t2 = hdr[3]; ok = a1 == a2 && t2 >= t1;
+      printf("guard: margins on %-18s alive %d -> %d, marked steps %d -> %d  %s\n", cs[i].n, a1, a2, t1, t2, ok ? "ok" : "FAILED"); if (!ok) bad++; }
+    { float b[40 * 8]; int k; for (k = 0; k < 40; k++) { float x = (k % 3 - 1) * 20.0f; b[k * 8] = x - 1; b[k * 8 + 1] = x + 1; b[k * 8 + 2] = -0.4f; b[k * 8 + 3] = 1; b[k * 8 + 4] = 500 + k * 0.1f; b[k * 8 + 5] = 501 + k * 0.1f; b[k * 8 + 6] = 0; b[k * 8 + 7] = 0; }
+      st = padN(s, 20); plan(b, 40, 0, 0, 0, 0, st, work);
+      if (out[30] <= 0) { printf("guard: 40 boxes in one step, LCAP drops not counted FAILED\n"); bad++; } else printf("guard: LCAP drops counted: %d ok\n", out[30]); }
     return bad;
 }
 int main() {
@@ -124,6 +172,7 @@ int main() {
       float b4[] = {11, 29, 3.3f, 8.3f, 17, 197, 0, 0, -29, -11, 3.3f, 8.3f, 17, 197, 0, 0}; run("landed 17 before platform (too late, dies)", b4, 2, 0, 0, sd);
       float se[20] = {2, 0, 0, 29.2f, 0, 0, 0, 0, 250, 200, 89.44f, 1, 0.05f, 87, 0, 0, 99};
       float b5[] = {11.5f, 28.5f, 1.2f, 29.2f, -100, 120, 0, 0, 11, 29, 3.3f, 8.3f, 220, 400, 0, 0, -29, -11, 3.3f, 8.3f, 220, 400, 0, 0}; run("roof ends, platform after it", b5, 3, 0, 0, se); }
+    { int bad = guards(); if (bad) { printf("%d guard check(s) FAILED\n", bad); return 1; } }
     { int bad = boardCalls(); if (bad) { printf("%d board call scenario(s) FAILED\n", bad); return 1; } }
     return 0;
 }

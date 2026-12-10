@@ -17,6 +17,16 @@
 #define HS 8192
 #endif
 #define LCAP 30
+/* The search's own clock, for its time budget (st[54]): the CPU's virtual counter, readable from user space on arm64 Linux/Android
+   (what the vDSO's clock uses). No libc in the freestanding build, and TinyCC (the fallback build) has no arm64 inline asm: there,
+   and on other targets, no clock and no budget. */
+#if defined(__aarch64__) && !defined(__TINYC__)
+static inline unsigned long long tick_now(void) { unsigned long long v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+static inline unsigned long long tick_hz(void) { unsigned long long v; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v)); return v; }
+#else
+static inline unsigned long long tick_now(void) { return 0; }
+static inline unsigned long long tick_hz(void) { return 0; }
+#endif
 #ifndef RSV
 #define RSV 10
 #endif
@@ -41,9 +51,22 @@ static inline void cpf(S *d, const S *s) { d->y = s->y; d->vy = s->vy; d->score 
    cn: nc * 4 floats  lane y z x   (lane + 8: power-up, + 16: token)
    st: lane lc ldir y vy air dive roll speed grav v0 canAct dt diveV forgivingJumpSteps ... (the whole layout: tests/st_format.h).
        From [24] on: values the bot reads from the game's own objects; 0 there means "not read", and the model keeps its own number
-   out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs */
+   out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs
+        [30] box-steps left out because a step's list was full (LCAP) [31] step at which the time budget stopped the search (0 = it ran out)
+        [32] passes: 1 quick, 2 full, 3 full stopped by the budget short of the quick pass, whose answer was kept [33] search time, us (-1: no clock)
+        [34] 1 = [36..43] hold the plan's state after its first step (as floats): y vy x air dive roll lane lc. The bot checks the game against it
+        [44] when the way ends (not when the budget stopped the search): what killed the successors of the last states alive, a mask of DK_*
+        [45] how many successors died there [46] the same mask for the chosen plan's last state alone. For the bot's board call (a ceiling
+        over the head alone is no reason for the board) and for ranking dead ends by outcome (clean < stumble < death: the outcome model) */
+#define DK_FRONT 1   /* ran into a box */
+#define DK_LOW 2     /* a low barrier not cleared */
+#define DK_SIDE 4    /* moved sideways into a box */
+#define DK_HEAD 8    /* only the head margin reaches a box already over us (its front behind us when the step began) and above the body itself */
+#define DK_LAND 16   /* came down short of a roof's front */
+#define DK_RAMP 32   /* under a ramp */
+#define DK_PICK 64   /* a pickup, in the no-pickups mode */
 /* W: beam width (at most MAXS), H: the furthest step searched (at most STEPS) */
-static int plan1(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H) {
+static int plan1(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H, unsigned long long dline) {
     int *out = (int *)work;                 /* result: first 256 bytes of the work buffer (8 arguments: all in registers) */
     int *hdr = (int *)(work + 256);         /* no static data: everything lives in the caller's work buffer */
     S *cur = (S *)(work + 272), *nxt = cur + GEN, *tmp;
@@ -66,7 +89,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     float *pf = rw + STEPS * 3;
     float *cY = pf + STEPS * 3, *cX = cY + STEPS * 3, *supR = cX + STEPS * 3;   /* supR: roof under the lane at any point of the step, no margins */            /* mean height and sideways position of the coins in a (step, lane) cell; cLo = their number */                                  /* station platform under lane l at step i (low, long, walkable on top), 0 = none */
     unsigned char *supF = cHi;
-    BR *brec = (BR *)(supR + STEPS * 3); unsigned char *stF = (unsigned char *)(brec + LCAP); float *tpar2 = (float *)(stF + STEPS);   /* tpar2: GEN (score, index) pairs for the beam cut */   /* stF: per step 1 = coins, 2 = ramps, 4 = power-up near */
+    BR *brec = (BR *)(supR + STEPS * 3); unsigned char *stF = (unsigned char *)(brec + LCAP); float *tpar2 = (float *)(stF + STEPS);
+    S *s0 = (S *)(tpar2 + 2 * GEN);   /* the states after the first step, kept for the prediction the bot checks (out[34..43]) */
+    int lcapDrop = 0, cutAt = 0, s0n = 0, s0i = -1, dC = 0, dN = 0; unsigned char dcs[MAXS];   /* tpar2: GEN (score, index) pairs for the beam cut */   /* stF: per step 1 = coins, 2 = ramps, 4 = power-up near */
     float pk = st[23] > 0.5f ? st[23] : 7.0f;   /* sideways distance at which a coin is picked up (its collider's half-width plus the runner's radius and a margin); used by the no-pickups mode */
     /* the game's own curve for the jump in progress (super-sneakers jump, pogo stick: CustomJumping follows an AnimationCurve, not gravity), read by the bot from the state object: cin[0] steps known, cin[1+i] height at the end of step i, cin[65+i] vertical speed there. Kept in the work buffer at 1 MiB, 0 when there is none */
     const float *cin = (const float *)(work + (1 << 20)); int cK = (int)cin[0];
@@ -98,6 +123,12 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
        sets the height from the abilities' ColliderHeight, a roll shrinks it). The planner keeps its old margins over it: 14 and 5 were
        the measured 9.2 and 4.7 plus 4.8 / 0.3 (report R8) */
     float hdRun = (st[39] > 3 && st[39] < 40 ? st[39] : 9.2f) + 4.8f, hdRoll = (st[42] > 1 && st[42] < 40 ? st[42] : 4.7f) + 0.3f;
+    /* The margins, as explicit quantities (report 4.4). [55] steps of slack wanted before an obstacle: a box that would be hit that many steps
+       further on marks the step (sHit), it does not kill. 1 (also when not sent) is one planner step = three frames; the bot asks for 2 after
+       a lost frame and while the board cannot be called. [56] 1 = one frame of margin on top: a box (not a roof or platform) that went past
+       less than one frame of travel ago, a low barrier cleared by less than one frame of the vertical motion and a box overhead within one
+       frame of it mark the step as well. Marks only rank the survivors (fewest first), they never end a route */
+    int slk = st[55] > 1.5f ? 2 : 1, fm = st[56] > 0.5f;
     int i, b, k, s, a, n, m, alive = 0, maxn = 1, N = STEPS, nB = 0, kk;
     float lof[8], lofT[16]; int nL; signed char bkC[16];   /* bkC[lc]: the step of a lane change that matches the sideways offset of turning back from lc */
     float vd = v * dt; int npw = 0, pwS[8], pwL[8]; float pwY[8], pwW[8];
@@ -118,12 +149,12 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         float ab = (v + q[6]) * dt; int ilo, ihi;
         if (q[7] != 0) continue;
         if (ab < 0.5f) ab = 0.5f;
-        if (q[5] + 3 < 0) continue;
-        { float mg = q[3] < 20 ? 6.0f : 3.0f;   /* low obstacles get extra room in front and behind */
-          if (q[5] + mg < 0) continue;
-          ilo = (int)((q[4] - mg) / ab) - 1; if (ilo < 0) ilo = 0;
-          ihi = (int)((q[5] + mg) / ab); if (ihi >= STEPS) ihi = STEPS - 1; }
-        for (i = ilo; i <= ihi; i++) if (lcnt[i] < LCAP) list[i * LCAP + lcnt[i]++] = (short)b;
+        { float mg = q[3] < 20 ? 6.0f : 3.0f, zf = fm ? ab / 3 : 0;   /* low obstacles get extra room in front and behind */
+          if (q[5] + 3 + zf < 0) continue;
+          if (q[5] + mg + zf < 0) continue;
+          ilo = (int)((q[4] - mg) / ab) - slk; if (ilo < 0) ilo = 0;
+          ihi = (int)((q[5] + mg + zf) / ab); if (ihi >= STEPS) ihi = STEPS - 1; }
+        for (i = ilo; i <= ihi; i++) { if (lcnt[i] < LCAP) list[i * LCAP + lcnt[i]++] = (short)b; else lcapDrop++; }   /* a full list hides the box in that step: counted for the bot's log */
     }
     { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += lcnt[i]; if (i + 17 < STEPS) acc -= lcnt[i + 17]; ahead[i] = (short)acc; } }
     for (k = 0; k < nc; k++) {
@@ -199,13 +230,17 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
       N = (int)(zmax / vd) + 2; if (N < 20) N = 20; if (N > STEPS) N = STEPS; if (N > H) N = H; hdr[2] = N; }
     for (i = 0; i < N; i++) {
         float te = (float)(i + 1);
-        m = 0; G++;
+        /* out of time: keep what the steps so far found (alive = the steps searched), the bot sees out[31] and does not take it for a dead end */
+        if (dline && i > 0 && tick_now() > dline) { cutAt = i; break; }
+        m = 0; G++; dC = 0; dN = 0; for (k = 0; k < n && k < MAXS; k++) dcs[k] = 0;
         { int nbr = 0;
           for (kk = 0; kk < lcnt[i]; kk++) {
             const float *q = bx + list[i * LCAP + kk] * 8; float ab = (v + q[6]) * dt, mg = q[3] < 20 ? 6.0f : 3.0f; BR *r = brec + nbr; int early;
-            if (q[5] - ab * (te - 1) < -mg) continue;   /* not level with us during this step */
-            early = q[4] - ab * te > mg;
-            if (early && q[4] - ab * te > mg + ab) continue;
+            if (q[5] - ab * (te - 1) < -mg) {   /* not level with us during this step: with the frame margin, one that left less than a frame ago still marks it (roofs and platforms: their end behind us is where we walk off) */
+                if (!fm || q[5] - ab * (te - 1) < -mg - ab / 3 || SUPB(q) || PLAT(q) || HROOF(q)) continue;
+                early = 1; }
+            else early = q[4] - ab * te > mg;
+            if (early && q[4] - ab * te > mg + ab * slk) continue;
             r->x0 = q[0]; r->x1 = q[1]; r->y0 = q[2]; r->y1 = q[3]; r->ab = ab; r->mg = mg; r->early = (unsigned char)early;
             r->fP = q[4] - ab * (te - 1); r->eP = q[5] - ab * (te - 1); r->fE = q[4] - ab * te; r->eE = q[5] - ab * te;
             r->f0 = (q[4] - ab * (te - 1) - 2) / ab;
@@ -214,7 +249,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             nbr++; }
           nB = nbr; }
         for (s = 0; s < n; s++) for (a = 0; a < 5; a++) {
-            S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, wasAir, edgeJ = 0, jl = 0, dl = 0, sHit = 0, lcB = 0; const float h3 = dt / 3;
+            S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, wasAir, edgeJ = 0, jl = 0, dl = 0, sHit = 0, lcB = 0, dk = 0; const float h3 = dt / 3;
             unsigned int h; int key, yb, vb;
             if (i == 0 && a && !canAct) continue;
             cp(&t, &cur[s]);
@@ -342,7 +377,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                    height switched between no margin and a 1.5 margin) */
                 if (wasAir && r->land && yPrev >= r->y1 - 0.3f && xa > r->x0 - 1 && xa < r->x1 + 1) {
                     float f0 = r->f0;
-                    if (f0 > 0 && f0 <= 1 && yPrev + (yRaw - yPrev) * f0 < r->y1 + 0.2f) { dead = 1; break; }
+                    if (f0 > 0 && f0 <= 1 && yPrev + (yRaw - yPrev) * f0 < r->y1 + 0.2f) { dead = 1; dk = DK_LAND; break; }
                 }
                 if (lo < r->y1 - tol && hi > r->y0) {   /* in the air under a lintel / tunnel edge: keep a margin, routes that scrape it fail in the game */
                     /* a roof whose end is already under/behind us: nothing to land on and nothing to hit, we drop past its back */
@@ -350,19 +385,23 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     if (r->plat && r->eE < 4 && xa > r->x0 - 1 && xa < r->x1 + 1 && yPrev >= r->y0) continue;   /* walked off the end of a platform */
                     /* came down onto the front edge of a roof from above: the game lands these */
                     if (wasAir && r->land && yPrev >= r->y1 - 0.3f && yPrev + (t.y - yPrev) * FRAC(r->f0) >= r->y1 + 0.2f   /* +1.5: arrived 0.3 under the edge where the plan had us above it (stumble) */ && t.vy <= 0 && xa > r->x0 - 1 && xa < r->x1 + 1) { t.y = r->y1; t.air = 0; t.vy = 0; t.p0 = 0; lo = r->y1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0; }
-                    else dead = 1;
+                    else { dead = 1;   /* hi minus the margin over the capsule: the body's own top. A ceiling only when the box's front was already
+                        behind us as the step began (report C2-ceil): a front that arrives within the margin is a frontal hit (R8 keeps the 14 for it) */
+                        dk = r->fP < 0 && hi - ((t.roll > 0 && !t.dive) ? 0.3f : 4.8f) <= r->y0 ? DK_HEAD : r->low ? DK_LOW : !(xa > r->x0 - 1 && xa < r->x1 + 1) ? DK_SIDE : DK_FRONT; }
                 }
+                else if (fm && (wasAir || t.air)) { float yf = (yRaw > yPrev ? yRaw - yPrev : yPrev - yRaw) / 3;   /* one frame of this step's vertical motion */
+                    if (r->low ? (lo - yf < r->y1 - tol && hi > r->y0) : (r->y0 > lo && hi + yf > r->y0)) sHit = 1; }
             }
             if (nr && ((stF[i] & 2) || t.y < -1004.0f)) for (kk = 0; kk < 3 && !dead; kk++) {
                 float lxr = (kk - 1) * 20.0f;
                 if (!(xmin < lxr + 8.5f && xmax > lxr - 8.5f)) continue;
-                if (t.y < rw[i * 3 + kk] - 4) dead = 1;
+                if (t.y < rw[i * 3 + kk] - 4) { dead = 1; dk = DK_RAMP; }
             }
-            if (dead) continue;
+            if (dead) { dC |= dk; dN++; if (s < MAXS) dcs[s] |= (unsigned char)dk; continue; }
             if (avoid == 1 && (stF[i] & 5)) { float ya = (yPrev < t.y ? yPrev : t.y) - 3.0f, yb2 = (yPrev > t.y ? yPrev : t.y) + 12.0f;
                 for (kk = 0; kk < 3; kk++) { int ci = i * 3 + kk; if (cLo[ci] && cX[ci] > xmin + 3 - pk && cX[ci] < xmax - 3 + pk && cY[ci] > ya && cY[ci] < yb2) dead = 1; }
                 for (kk = 0; kk < npw; kk++) if ((pwS[kk] == i || pwS[kk] + 1 == i || pwS[kk] == i + 1) && (pwL[kk] == sl || pwL[kk] == t.lane) && t.y + 7.0f - pwY[kk] < 12.0f && pwY[kk] - t.y - 7.0f < 12.0f) dead = 1;
-                if (dead) continue; }
+                if (dead) { dC |= DK_PICK; dN++; if (s < MAXS) dcs[s] |= DK_PICK; continue; } }
             if (sHit) { t.score -= 6.0f; if (t.sh < 250) t.sh++; }
             t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? 0.6f : 0.0f);
             if (stF[i] & 4) for (kk = 0; kk < npw; kk++) if ((pwS[kk] == i || pwS[kk] + 1 == i) && pwL[kk] == sl && t.y + 7.0f - pwY[kk] < 12.0f && pwY[kk] - t.y - 7.0f < 12.0f) t.score += avoid ? -60.0f : pwW[kk];
@@ -412,13 +451,16 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             m = W;
         } else { for (k = 0; k < m; k++) { par[i * MAXS + k] = tpar[k]; actA[i * MAXS + k] = tact[k]; } }
         tmp = cur; cur = nxt; nxt = tmp; n = m; alive = i + 1; if (n > maxn) maxn = n;
+        if (i == 0) { for (k = 0; k < n && k < MAXS; k++) cp(&s0[k], &cur[k]); s0n = k; }
     }
     hdr[0] = G;
     out[0] = 0; out[1] = alive >= N ? STEPS : alive;   /* STEPS = survives to the end of the known world */ out[2] = maxn; out[3] = 0; out[4] = 0;
+    out[30] = lcapDrop; out[31] = cutAt; out[34] = 0;
+    out[44] = out[45] = out[46] = 0; if (alive < N && !cutAt) { out[44] = dC; out[45] = dN; out[46] = dcs[0]; }
     if (alive > 0) {
         int best = 0, idx, cnt = 0, total = 0;
         for (s = 1; s < n; s++) if (cur[s].sh < cur[best].sh || (cur[s].sh == cur[best].sh && cur[s].score > cur[best].score)) best = s;
-        hdr[3] = cur[best].sh;
+        hdr[3] = cur[best].sh; if (alive < N && !cutAt && best < MAXS) out[46] = dcs[best];
         out[4] = (int)(cur[best].score * 10);
         idx = best;
         for (k = alive - 1; k >= 0; k--) { if (actA[k * MAXS + idx]) total++; idx = par[k * MAXS + idx]; }
@@ -426,9 +468,14 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         for (k = alive - 1; k >= 0; k--) {
             int ac = actA[k * MAXS + idx];
             if (ac) { cnt--; if (cnt < 12) { out[5 + cnt * 2] = k; out[6 + cnt * 2] = ac; } if (k == 0) out[0] = ac; }
+            if (k == 0) s0i = idx;
             idx = par[k * MAXS + idx];
         }
         out[3] = total < 12 ? total : 12;
+        if (s0i >= 0 && s0i < s0n) {   /* lane is the target lane (0..2), lc the steps of the change left: x sits LOFF(lc) short of the target */
+            const S *p = &s0[s0i]; float *of = (float *)(out + 36);
+            of[0] = p->y; of[1] = p->air ? p->vy : 0; of[2] = (p->lane - 1) * 20.0f - (p->lc > 0 ? p->ldir * LOFF(p->lc) : 0); of[3] = p->air; of[4] = p->dive; of[5] = p->roll; of[6] = p->lane; of[7] = p->lc; out[34] = 1;
+        }
     }
     return out[0];
 }
@@ -443,8 +490,22 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
 #ifndef QH
 #define QH 100
 #endif
+/* st[54]: the time budget of both passes together, ms (0 = none: offline replays stay deterministic). The game's frame waits for the
+   plan; past ~20 ms the next frame is long and the runner goes further per step than the plan assumed (report 4.8). A full pass the
+   budget stops short of where the quick pass got keeps the quick pass's answer. */
 int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work) {
-    int a = plan1(bx, nb, rp, nr, cn, nc, st, work, QW, QH);
-    if (((int *)work)[1] >= STEPS) return a;
-    return plan1(bx, nb, rp, nr, cn, nc, st, work, MAXS, STEPS);
+    int *out = (int *)work, *hdr = (int *)(work + 256), q[64], qh2, qh3, i, a, cut;
+    unsigned long long t0 = tick_now(), hz = tick_hz(), dline = 0;
+    if (hz && st[54] > 0.0001f) dline = t0 + (unsigned long long)(st[54] * 0.001f * (float)hz);
+    a = plan1(bx, nb, rp, nr, cn, nc, st, work, QW, QH, dline);
+    if (out[1] >= STEPS || out[31]) out[32] = 1;
+    else {
+        for (i = 0; i < 64; i++) q[i] = out[i];
+        qh2 = hdr[2]; qh3 = hdr[3];
+        a = plan1(bx, nb, rp, nr, cn, nc, st, work, MAXS, STEPS, dline);
+        cut = out[31]; out[32] = 2;
+        if (cut && out[1] < q[1]) { for (i = 0; i < 64; i++) out[i] = q[i]; hdr[2] = qh2; hdr[3] = qh3; a = out[0]; out[31] = cut; out[32] = 3; }
+    }
+    out[33] = hz ? (int)((tick_now() - t0) * 1000000ull / hz) : -1;
+    return a;
 }

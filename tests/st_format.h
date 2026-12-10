@@ -4,7 +4,7 @@
    When st grows: raise ST_N, add the new fields' "not known" values here, and size stF in bot.ts to match. */
 #ifndef ST_FORMAT_H
 #define ST_FORMAT_H
-#define ST_N 54   /* 0 lane 1 lc 2 ldir 3 y 4 vy 5 air 6 dive 7 roll 8 speed 9 grav 10 v0 11 canAct 12 dt 13 diveV 14 forgiving steps
+#define ST_N 57   /* 0 lane 1 lc 2 ldir 3 y 4 vy 5 air 6 dive 7 roll 8 speed 9 grav 10 v0 11 canAct 12 dt 13 diveV 14 forgiving steps
                      15 forgiving (sneakers) 16 steps since lane change 17 its dir 18 sneakers steps 19 normal v0 20 no-pickups
                      21 min travel before a turn-back 22 travel so far 23 coin pickup half-width
                      -- format 52: read from the game's objects, 0 = not read (the planner keeps its own number) --
@@ -17,7 +17,12 @@
                      48 super sneakers left, s 49 custom jump flags (1 no double tap, 2 fast dive, 4 no jump, 8 user jump, 16 = read)
                      50 input (1 = read, 2 run paused, 4 AllowInput off) 51 roll, whole steps low (only when the config ends rolls by RollDuration)
                      -- format 54 --
-                     52 duration of a lane change begun now, s 53 the last three frames, s (logged only) */
+                     52 duration of a lane change begun now, s 53 the last three frames, s (logged only)
+                     -- format 55 --
+                     54 the search's time budget, ms (0 = none; replays and tests run without one)
+                     -- format 57: the margins (0 = as before: one step, no frame margin) --
+                     55 steps of slack wanted before an obstacle (2 after a lost frame and while no board can be called)
+                     56 1 = one frame of margin in z and y on top (marks only) */
 #define ST_MAX 64
 static const float ST_DEF[ST_MAX] = { 0 };   /* defaults for fields at index >= the logged length (only ever used from ST_V0 on): all 0, which every field from 24 on reads as "not read" */
 #define ST_V0 24  /* the oldest format replayed: snaps of the run of 2026-12-09 */
