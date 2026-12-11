@@ -1,33 +1,38 @@
 #!/bin/bash
 # Replays recorded planner inputs through the current planner.c (no phone needed).
-#   ./replay.sh                  the committed corpus (tests/replay_cases.txt), compared with the baselines below
+#   ./replay.sh                  the committed corpora, each compared with its baselines below
 #   ./replay.sh --update         the same, and the results become the new baselines
 #   ./replay.sh path/bot.jsonl   the snaps of another log (no baseline to compare with)
-# Refresh the corpus from a new log: python3 -I tests/snaps.py cases bot.jsonl > tests/replay_cases.txt
-# The corpus runs three times: as logged (snaps older than format 57 carry no margins: st[55] = st[56] = 0), with the margins the bot
-# always sends now (st[55] 1, st[56] 1: tests/replay_baseline_live.txt) and with the wider slack it sends after a lost frame or while no
-# board can be called (st[55] 2: tests/replay_baseline_slack2.txt), so that the live configuration is regression-tested too
+# The corpora: tests/replay_cases.txt (the run of 2026-12-09: python3 -I tests/snaps.py cases logs/bot-20261209.jsonl) and
+# tests/replay_cases_live1.txt (the first live run, logs/bot-20261211-live1.jsonl; its baselines are tests/replay_baseline_live1*.txt).
+# Another log's snaps become a corpus the same way: add it to the list below and run --update
+# Each corpus runs three times: as logged (snaps older than format 57 carry no margins: st[55] = st[56] = 0), with the margins the bot
+# always sends now (st[55] 1, st[56] 1: tests/replay_baseline[_live1]_live.txt) and with the wider slack it sends after a lost frame or while no
+# board can be called (st[55] 2: tests/replay_baseline[_live1]_slack2.txt), so that the live configuration is regression-tested too.
+# Exit 1 if any corpus in any configuration has a WORSE, a missing case or a changed fork count
 set -e
 log=; if [ -n "$1" ] && [ "$1" != --update ]; then log=$(realpath "$1"); fi   # before the cd: a relative path is the caller's
 cd "$(dirname "$0")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 gcc -Wall -O2 -o "$tmp/replay" planner.c replay.c
-cases=tests/replay_cases.txt
 if [ -n "$log" ]; then
     python3 -I tests/snaps.py cases "$log" > "$tmp/cases.txt"
     "$tmp/replay" < "$tmp/cases.txt" > "$tmp/out.txt"; tail -n 1 "$tmp/out.txt"
     grep -v '^#' "$tmp/out.txt" | awk '$3 != "alive=200"'; exit 0
 fi
 rc=0
-for cfg in "logged::tests/replay_baseline.txt" "live:1 1:tests/replay_baseline_live.txt" "slack2:2 1:tests/replay_baseline_slack2.txt"; do
-    name=${cfg%%:*}; rest=${cfg#*:}; args=${rest%%:*}; base=${rest#*:}
+for corpus in "main:tests/replay_cases.txt:tests/replay_baseline" "live1:tests/replay_cases_live1.txt:tests/replay_baseline_live1"; do
+cname=${corpus%%:*}; rest=${corpus#*:}; cases=${rest%%:*}; bpre=${rest#*:}
+echo "# corpus $cname ($cases)"
+for cfg in "logged::" "live:1 1:_live" "slack2:2 1:_slack2"; do
+    name=${cfg%%:*}; rest=${cfg#*:}; args=${rest%%:*}; base=$bpre${rest#*:}.txt
     # shellcheck disable=SC2086
-    "$tmp/replay" $args < "$cases" > "$tmp/out_$name.txt"
-    echo "== $name (st[55] st[56] = ${args:-as logged}): $(tail -n 1 "$tmp/out_$name.txt")"
-    if [ "$1" = --update ]; then cp "$tmp/out_$name.txt" "$base"; echo "baseline written: $base"; continue; fi
+    "$tmp/replay" $args < "$cases" > "$tmp/out_${cname}_$name.txt"
+    echo "== $cname $name (st[55] st[56] = ${args:-as logged}): $(tail -n 1 "$tmp/out_${cname}_$name.txt")"
+    if [ "$1" = --update ]; then cp "$tmp/out_${cname}_$name.txt" "$base"; echo "baseline written: $base"; continue; fi
     [ -f "$base" ] || { echo "no baseline $base (run ./replay.sh --update)"; rc=1; continue; }
     # per case: survival lost or gained, first action changed (the plan text alone may differ: scores move with any cost change)
-    python3 -I - "$base" "$tmp/out_$name.txt" <<'EOF' || rc=1
+    python3 -I - "$base" "$tmp/out_${cname}_$name.txt" <<'EOF' || rc=1
 import re, sys
 def load(p):
     r = {}
@@ -49,5 +54,6 @@ for k in a:
 print('# vs baseline: %d worse, %d better, %d first action changed, %d dead-branch fork count changed, %d missing (of %d)' % (worse, better, act, fork, missing, len(a)))
 sys.exit(1 if worse or missing or fork else 0)   # replay.sh exits 1: survival lost, a case gone or a fork count changed
 EOF
+done
 done
 exit $rc

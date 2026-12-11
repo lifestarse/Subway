@@ -5,6 +5,8 @@
    the step of the press counts two thirds. At 250 that is 20 -> 15.9 -> 9.6 -> 3.4 -> 0, at 150 seven steps
    (the fixed five-step table was a step too fast there: second lane change planned too early before a gate, died). */
 #define LOFF0(c) ((c) >= nL ? 20.0f : (c) <= 0 ? 0.0f : lof[nL - (c)])
+/* Math.Round as the game's lane code has it: a half goes to the even lane (ChangeLane 0x1f4959c..0x1f496b4, CancelLaneChanging 0x1f4adf0..0x1f4ae48) */
+static inline int rne(float x) { int n = (int)x; float f = x - (float)n; return f > 0.5f ? n + 1 : f < -0.5f ? n - 1 : f == 0.5f ? n + (n & 1) : f == -0.5f ? n - (n & 1) : n; }
 #define LCN(r, v) ((r) <= 0.01f ? 1 : (r) / (v) > 98 ? 99 : 1 + (int)((r) / (v) + 0.999f))   /* lc of a change that is rem short of its lane at v a step: steps left, plus the one standing in the lane with the flag still up */
 /* beam: the MAXS best states (by score) of up to GEN successors are kept per step */
 #ifndef MAXS
@@ -47,14 +49,14 @@ static inline unsigned long long tick_hz(void) { return 0; }
 #define HROOF(q) ((q)[3] - (q)[2] >= 10 && (q)[3] >= 40 && (q)[3] <= 130 && ((q)[2] >= 60 ? (q)[1] - (q)[0] >= 15 : (q)[1] - (q)[0] >= 50))   /* also the top of a gate over all lanes (38.9..53.9): a sneakers jump came down on it and rolled on (seen) */
 #define SUPB(q) ((q)[3] >= 20 && (q)[3] < 60 && (q)[2] < 4)
 #define PLAT(q) ((q)[3] > 5 && (q)[3] < 20 && (q)[2] < 5 && (q)[5] - (q)[4] > 60)   /* long low box: a platform, not a barrier */
-typedef struct { float y, vy, score, rem, rate; signed char lane, lc, ldir, air, dive, roll; unsigned short eh, em; unsigned char p0, p1, sh, gl, tv, cv, sw, sn, fd, jc; unsigned short ev, cy; unsigned char sr; } S;   /* sr: the lane change in progress began on a ramp (LaneStateInfo.StartedOnRamp, motor+0x130): StickToGround stays on through it */   /* p1: the step of a planned curve jump (cin[130..]; without that block the fitted table), cy: its take-off height * 64; cv: on the curve of the jump in progress (cin[0..]) */   /* jc: JumpCount > 0 (a jump since the last touchdown: get_CanJump refuses), p0: steps of the forgiving window left (TimeSinceGroundedLast, counted only in Falling and an airborne roll; Jumping, Diving and a curve hold it) */   /* fd: the fast dive is still armed (any touchdown disarms it), ev: the last roof-end fork on the path, id * 2 + 1 for the branch the roof did not catch (0 = none) */   /* sw: steps of the stumble window left (a stumble inside it kills), sn: stumbles on the plan so far */   /* tv: steps of forward travel since the lane change began (the game allows turning back only after a minimum) */   /* sh: steps on which the plan had no safety step before an obstacle */   /* rem: how far x still is from the target lane's centre during a lane change, rate: how far it moves a step (the game's own phase, not steps of a table); eh: the box (index + 1) a side or corner stumble came from since the last lane-change press; em: the box a margin-only stumble was charged for (the real contact a step later is the same hit, not a second one) */
+typedef struct { float y, vy, score, rem, rate; signed char lane, lc, ldir, air, dive, roll; unsigned short eh, em; unsigned char p0, p1, sh, gl, tv, cv, sw, sn, fd, jc; unsigned short ev, cy; unsigned char sr, so; } S;   /* so: Round(SourceLanePosition, motor+0x120) is the target lane of the change in progress: it was turned back before the middle between the lanes, and until it ends a turn-back press changes nothing (ChangeLane 0x1f49820..0x1f49834) */   /* sr: the lane change in progress began on a ramp (LaneStateInfo.StartedOnRamp, motor+0x130): StickToGround stays on through it */   /* p1: the step of a planned curve jump (cin[130..]; without that block the fitted table), cy: its take-off height * 64; cv: on the curve of the jump in progress (cin[0..]) */   /* jc: JumpCount > 0 (a jump since the last touchdown: get_CanJump refuses), p0: steps of the forgiving window left (TimeSinceGroundedLast, counted only in Falling and an airborne roll; Jumping, Diving and a curve hold it) */   /* fd: the fast dive is still armed (any touchdown disarms it), ev: the last roof-end fork on the path, id * 2 + 1 for the branch the roof did not catch (0 = none) */   /* sw: steps of the stumble window left (a stumble inside it kills), sn: stumbles on the plan so far */   /* tv: steps of forward travel since the lane change began (the game allows turning back only after a minimum) */   /* sh: steps on which the plan had no safety step before an obstacle */   /* rem: how far x still is from the target lane's centre during a lane change, rate: how far it moves a step (the game's own phase, not steps of a table); eh: the box (index + 1) a side or corner stumble came from since the last lane-change press (at the root the game's EntityHitThisMove, st[70]); em: the box a margin-only stumble was charged for (the real contact a step later is the same hit, not a second one) */
 static void cp(S *d, const S *s) { *d = *s; }
 /* one box as seen during one step (built once per step, the same for every state): front/back edge at the start and end of the step */
 typedef struct { float sc; int ix; } SP;
 typedef struct { float x0, x1, y0, y1, ab, mg, fP, eP, fE, eE, f0; short id; unsigned char early, plat, low, side, land, roof; } BR;
 /* field by field: the source was just written byte by byte, a whole-struct load of it would stall on store forwarding. Every field: cv was
    left out once, and a slot kept the cv of an earlier call (a plan hung at the top of a curve it was not on, then dropped to cin[0]: f134952) */
-static inline void cpf(S *d, const S *s) { d->y = s->y; d->vy = s->vy; d->score = s->score; d->rem = s->rem; d->rate = s->rate; d->eh = s->eh; d->em = s->em; d->lane = s->lane; d->lc = s->lc; d->ldir = s->ldir; d->air = s->air; d->dive = s->dive; d->roll = s->roll; d->p0 = s->p0; d->p1 = s->p1; d->sh = s->sh; d->gl = s->gl; d->tv = s->tv; d->cv = s->cv; d->sw = s->sw; d->sn = s->sn; d->fd = s->fd; d->jc = s->jc; d->ev = s->ev; d->cy = s->cy; d->sr = s->sr; }
+static inline void cpf(S *d, const S *s) { d->y = s->y; d->vy = s->vy; d->score = s->score; d->rem = s->rem; d->rate = s->rate; d->eh = s->eh; d->em = s->em; d->lane = s->lane; d->lc = s->lc; d->ldir = s->ldir; d->air = s->air; d->dive = s->dive; d->roll = s->roll; d->p0 = s->p0; d->p1 = s->p1; d->sh = s->sh; d->gl = s->gl; d->tv = s->tv; d->cv = s->cv; d->sw = s->sw; d->sn = s->sn; d->fd = s->fd; d->jc = s->jc; d->ev = s->ev; d->cy = s->cy; d->sr = s->sr; d->so = s->so; }
 
 /* bx: nb * 8 floats  x0 x1 y0 y1 z0 z1 w flag   (z relative to the runner, w = own speed of the box towards us, flag 1 = ramp part)
    rp: nr * 4 floats  lane r0 r1 unused          (ramp: surface rises from the ground at r0 to roof height at r1)
@@ -102,6 +104,15 @@ static int hitKind(const BR *r, const BR *all, int nAll, const HM *m, float feet
        frame margin, the step-up has to hold one frame of the vertical motion lower as well */
     ov0 = feet > r->y0 ? feet : r->y0; ov1 = feet + hb < r->y1 ? feet + hb : r->y1;
     if (ov1 <= ov0 && feet >= r->y1) return OC_CLEAR;   /* called for a box that only lo of the step reached: at the contact the feet are over it (a phantom stumble, f133182 step 4) */
+    /* a top low enough over the feet meets the capsule's round bottom with normal.z >= -0.8 and (not beside it, above) |normal.x| <= 0.5: not an
+       impact, only ground contact (OnControllerColliderHit 0x1f44fc4..0x1f44fdc, 0x1f451d0 -> 0x1f452f4); the controller slides up onto the top
+       (G5, f5239: landing on the next lane's roof as its front arrived was two stumbles in the plan, none in the game). PROVISIONAL (pending the
+       live ImpactFrameState log): the gate is the game's, the height is geometry. An edge h over the bottom of a sphere of radius R gives
+       normal.y = (R - h) / R >= 0.6: h <= 0.4 R (taken); if PhysX reports it for the radius plus the skin (st[41]), h <= R - 0.6 (R + skin),
+       0.68 instead of 0.8. Against either limit: an arrival 0.3 under a roof's edge stumbled (f125936 -> f125940, the 0.3 is the model's y at the
+       front, not read from the game); to settle with the limit: the contact's normal and vertical speed in ImpactFrameState on such an arrival.
+       dy: one frame of the vertical motion lower, as the step-up below */
+    if (r->y1 <= feet - dy + 0.4f * m->capR) return OC_CLEAR;
     frac = ov1 > ov0 ? ((ov0 + ov1) / 2 - feet) / hb : (r->y0 >= feet + hb / 2 ? 1.0f : 0.0f);
     if (frac <= m->upR && r->y1 <= feet - dy + m->lowR * m->hC) {
         float ry = r->y1 + m->lowR * m->hC; int k, fr = 1;
@@ -113,7 +124,12 @@ static int hitKind(const BR *r, const BR *all, int nAll, const HM *m, float feet
        Frontal and UpperFrontal alike. The zone comes from the hit point, the left corner tested first (0x1f4561c..0x1f45648: on a box narrower
        than two widths, a TrainGapCollider, both overlap and it is the left one). Moving away from the box the change goes on, and the plan has
        to be clear of it by the end of the step; moving towards it (left corner going right, right corner going left) the game turns the change
-       back (ChangeLane(-dir), 0x1f4b894..0x1f4b8d4) while the box holds the runner in z: not modelled, it stays a crash */
+       back (ChangeLane(trunc(source - target)), 0x1f4b894..0x1f4b8d4) while the box holds the runner in z: not modelled, it stays a crash.
+       Narrower than the game: CheckFrontalImpact (0x1f4b6cc) takes any corner during a change as OnImpactFrontalLaneChange (Motor_OnImpact
+       0x1f7395c, a stumble), either direction, wherever the step ends. Kept narrow on purpose: the wide rule, with the sweep from a high box's
+       front arrival, made board call f73587 live (the game killed) and dropped the stumble live1 had in 7 plans (stumplan f13781..f23010).
+       Also not modelled: NoCornerCollision (0x1f4ba70), entity type 3 (no turn-back, 0x1f4b768), the entity's _collisionDirections
+       (EntityChildCollider +0x28: a corner only on a side whose bit is set, else a kill; taken as All, as with no component, 0x1f45060) */
     pt = x < r->x0 ? r->x0 : x > r->x1 ? r->x1 : x;
     z = pt < r->x0 + m->cW ? 1 : pt > r->x1 - m->cW ? 2 : 0;
     if (chg && ((z == 1 && ldir < 0 && xb + m->capR <= r->x0) || (z == 2 && ldir > 0 && xb - m->capR >= r->x1))) return OC_STUM;
@@ -153,7 +169,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     S *s0 = (S *)(tpar2 + 2 * GEN);   /* the states after the first step, kept for the prediction the bot checks (out[34..43]) */
     unsigned short *evA = (unsigned short *)(s0 + MAXS), *evB = evA + STEPS * MAXS, *evM = evB + STEPS * MAXS; unsigned char *evOk = (unsigned char *)(evM + GEN);   /* per step and slot: the fork tag of the state kept (evA) and of one merged into it (evB, the merge: evM); evOk: 2 * EVMAX */
     int br, frk = 0, eid = 0, evN = 1;   /* br 1: the second run of a move, the branch the roof end did not catch; frk: this move forked (eid) */
-    int lcapDrop = 0, cutAt = 0, s0n = 0, s0i = -1, dC = 0, dN = 0; unsigned char dcs[MAXS];   /* tpar2: GEN (score, index) pairs for the beam cut */   /* stF: per step 1 = coins, 2 = ramps, 4 = power-up near */
+    int lcapDrop = 0, cutAt = 0, s0n = 0, s0i = -1, dC = 0, dN = 0, fr0v = 1; unsigned char dcs[MAXS]; float fr0[16][8];   /* fr0: the first step frame by frame (out[49..56]) of the states after step 0 by slot; fr0v: the slots still are those of s0 */   /* tpar2: GEN (score, index) pairs for the beam cut */   /* stF: per step 1 = coins, 2 = ramps, 4 = power-up near */
     /* pickups (report abil-3): ObjectDetector::CheckCollisions 0x1f93638 casts a thin ray each frame over the frame's travel (a second one along the movement),
        from the runner plus PickupDetector::GetRaycastOutOffset 0x25c41e8: y = abilities ColliderHeight * 0.5 (st[67]; 9: CharacterMotorConfig +0x64, the
        dumped config). An item is taken where that ray meets its collider: within its half-height of the ray's height over the step and its half-width of the
@@ -185,8 +201,10 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
        [51] steps a roll stays low: RollDuration where the config ends rolls by it (_endRollAutomatically, RollingState.OnAfterMovement
        0x202a8bc), else the RollFinished clip as the bot measures it (flag rise to fall). Every roll start uses it. 11 (a 34-frame clip)
        only for snapshots older than the field.
-       [31] RunStateInfo.DisallowJump: set by CustomJumpingState.SetupJump (0x2028d44) from the jump's settings and cleared only by a motor
-       reset, so it holds for every step of the plan (get_CanJump refuses any jump while it is set) */
+       [31] RunStateInfo.DisallowJump: set by CustomJumpingState.SetupJump (0x2028d44) from the jump's settings, cleared by its OnExit
+       (0x2028ee0): SwitchState (0x1f4786c) out of CustomJumping, on the first frame past the curve's end that falls (OnAfterMovement 0x202904c ->
+       CheckFalling 0x1f4b698) or lands (SwitchState(9)), or a dive (Dive 0x1f48c9c). get_CanJump (0x1f484c8) refuses any jump while it is set.
+       The plan holds it while the root's curve runs (t.cv: the curve's last step, a dive and a roll end it); with no curve sent, for the whole plan */
     int fjP[4], rollN = st[51] >= 1 ? (st[51] > 60 ? 60 : (int)st[51]) : 11, noJ = st[31] > 0.5f;
     { int nf; for (nf = 0; nf < 4; nf++) { float k = st[30] > 0 ? (st[30] - nf - 1) / 3.0f : 2; fjP[nf] = k <= 0 ? 0 : k > 20 ? 20 : (int)k + (k - (int)k > 0.001f); } }
     /* [35] the jump follows the ability's curve (JumpCurveOverride: 2 set, 1 none, 0 not read). The game picks the curve by that override
@@ -220,7 +238,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
        every support below is the surface's top + skinW. A LowerFrontal teleport alone goes to the top itself (CheckFrontalImpact 0x1f4b840) */
     float skinW = st[41] > 0 && st[41] < 5 ? st[41] : 0.2f;
     float skipZ = ((int)st[69] & 1) && st[68] >= 0 && st[68] < 50 ? st[68] : 4.0f; int stkOn = ((int)st[69] & 1) ? ((int)st[69] & 2) != 0 : 1;
-    float brg[STEPS * 3], brH[STEPS * 3], gpS[STEPS * 2]; unsigned char brN[STEPS * 3], rmF[STEPS * 3];   /* brg / brH: top of the train roof / high roof ray 2 finds from every frame of the step that needs it (0 = none), brN: those frames; rmF: frames of the step a ramp that ends in it is still under the axis (supF for roofs); gpS: top of a box over the line between two lanes (TrainGapCollider) */
+    float brg[STEPS * 3], brH[STEPS * 3], gpS[STEPS * 2]; unsigned char brN[STEPS * 3], rmF[STEPS * 3], supA[STEPS * 3], plF[STEPS * 3], edF[STEPS * 3];   /* brg / brH: top of the train roof / high roof ray 2 finds from every frame of the step that needs it (0 = none), brN: those frames; rmF: frames of the step a ramp that ends in it is still under the axis (supF for roofs, plF for platforms and high roofs); edF: a support's end passes the axis inside the step; gpS: top of a box over the line between two lanes (TrainGapCollider) */
     HM hmR, hmL; int winS, sw0 = 0;
     { float capR = st[40] > 0.1f && st[40] < 20 ? st[40] : 2.0f, skin = st[41] > 0 && st[41] < 5 ? st[41] : 0.2f, wd = st[57] > 0.1f && st[57] < 60 ? st[57] : 5.0f, tS;
       float s0 = st[45] > 1 ? st[45] : 140.0f, s1 = st[46] > s0 ? st[46] : 250.0f, sv = st[43] > 1 ? st[43] : v;
@@ -274,7 +292,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     if (hdr[1] != 0x5AB07) { for (i = 0; i < HS; i++) hgen[i] = 0; hdr[0] = 0; hdr[1] = 0x5AB07; }
     G = hdr[0];
     for (i = 0; i < STEPS; i++) { lcnt[i] = 0; }
-    for (i = 0; i < STEPS * 3; i++) { cLo[i] = 0; cHi[i] = 0; cY[i] = 0; cX[i] = 0; }
+    for (i = 0; i < STEPS * 3; i++) { cLo[i] = 0; cHi[i] = 0; cY[i] = 0; cX[i] = 0; plF[i] = 0; edF[i] = 0; }
     for (b = 0; b < nb; b++) {
         const float *q = bx + b * 8;
         float ab = (v + q[6]) * dt; int ilo, ihi;
@@ -304,13 +322,13 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     if (!(chy > 0)) { chy = 10.0f; } if (!(chx > 0)) { chx = 6.5f; }
     for (k = 0; k < npw; k++) { if (!(pwHY[k] > 0)) { pwHY[k] = chy; } if (!(pwHX[k] > 0)) { pwHX[k] = chx; } }
     for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) {
-        float lx = (k - 1) * 20.0f, sv = 0, pv = 0, sr = 0, te = (float)(i + 1); int kk; unsigned char hb = 0;
+        float lx = (k - 1) * 20.0f, sv = 0, pv = 0, sr = 0, te = (float)(i + 1); int kk; unsigned char hb = 0, sa = 0;
         for (kk = 0; kk < lcnt[i]; kk++) {
             const float *q = bx + list[i * LCAP + kk] * 8; float ab = (v + q[6]) * dt, zS = ab * (te - 1) + exS[i], zE = ab * te + exS[i + 1];   /* travelled at the step's start and end (zStep) */
             if (!(q[0] < lx + hwX && q[1] > lx - hwX)) continue;
             if (q[4] - zE > 6 || q[5] - zS < -6) continue;
             if (q[3] < 20 && (!PLAT(q) || q[4] - zE > -12)) hb |= 1;   /* low: can be jumped (a platform only at its front: along its top the open jump gate made sneakers hop all the way) */
-            if (PLAT(q) && q[4] - zE <= -5 && q[5] - zE >= 4 && q[3] > pv) pv = q[3];
+            if (PLAT(q) && q[4] - zE <= -5 && q[5] - zE >= 0 && q[3] > pv) pv = q[3];   /* to its end, as a roof (StickToGround's ray 1 from the axis, 0x1f4b02c): it was 4 short, the fall began a frame early */
             if (hiOK && HROOF(q) && q[4] - zE <= 0 && q[5] - zE >= 0 && q[3] > pv) pv = q[3];   /* a high roof is walkable like a platform: only for a runner already up there. As a roof it outranked the trains under it (runner on a train roof read the tunnel roof at 92 as its floor and fell: 24 recorded states lost their way out) */
             if (q[2] >= 4 && q[2] < 20) hb |= 2;            /* bar: can be rolled under */
             if (q[3] > 31 && q[2] < 60) hb |= 8;            /* sticks up above roof level */
@@ -318,9 +336,11 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             /* the game holds the runner while its axis is over the box, with no margin at either end (read from the game code) */
             if (SUPB(q) && q[4] - zE <= 0 && q[5] - zE >= 0 && q[3] > sv) sv = q[3];
             if (SUPB(q) && q[5] - zE < 0 && q[5] - zS >= 0) { int fo = (int)((q[5] - zS) / ((ab + (exS[i + 1] - exS[i])) / 3)); if (fo > 3) fo = 3; if (fo > supF[i * 3 + k]) supF[i * 3 + k] = (unsigned char)fo; }   /* the roof ends inside this step: frames of it that still have the roof under the axis */
+            if ((SUPB(q) || PLAT(q) || (hiOK && HROOF(q))) && q[5] - zE < 0 && q[5] - zS >= 0) { int fo = (int)((q[5] - zS) / ((ab + (exS[i + 1] - exS[i])) / 3)); if (fo > 3) fo = 3; edF[i * 3 + k] = 1; if (!SUPB(q) && fo > plF[i * 3 + k]) plF[i * 3 + k] = (unsigned char)fo; }   /* the same for any support (edF: its end is in this step) */
             if (SUPB(q) && q[4] - zE <= 2 && q[5] - zS >= -2 && q[3] > sr) sr = q[3];   /* with a margin at both ends */
+            if (SUPB(q) && q[4] - zS > 0 && q[4] - zE <= 0) { float fx = (q[4] - zS) / ((ab + (exS[i + 1] - exS[i])) / 3); int fa = (int)fx; if (fa < fx) fa++; if (fa > 3) fa = 3; if (fa > sa) sa = (unsigned char)fa; }   /* its front passes the axis inside this step: the first frame it is under */
         }
-        sup[i * 3 + k] = sv; supR[i * 3 + k] = sr; pf[i * 3 + k] = pv; hasB[i * 3 + k] = hb;
+        sup[i * 3 + k] = sv; supR[i * 3 + k] = sr; supA[i * 3 + k] = sa; pf[i * 3 + k] = pv; hasB[i * 3 + k] = hb;
     }
     for (k = 0; k < 3; k++) {
         int cacc = 0;
@@ -343,13 +363,17 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     for (k = 0; k < nr; k++) { const float *q = rp + k * 4; int l = (int)q[0]; if (l < 0 || l > 2) continue;
         for (i = 0; i < STEPS; i++) { float te = (float)(i + 1), r1 = q[2] - (vd * te + exS[i + 1]), hh; if (r1 - 90 > 2) continue;
             /* past its end a ramp holds nothing; the 2.2 hole between its top and its train is bridged by StickToGround's second ray, like any hole (brg below) */
-            if (r1 < 0) { float r0 = q[2] - (vd * (te - 1) + exS[i]); if (r0 >= 0) { int fo = (int)(r0 / ((vd + (exS[i + 1] - exS[i])) / 3)); if (fo > 3) fo = 3; if (fo > rmF[i * 3 + l]) rmF[i * 3 + l] = (unsigned char)fo; } continue; }
-            /* measured on the real ramps: the slope is ~62 long and reaches roof height 24 before the end of its parts */
-            hh = 29.2f - 29.0f * (r1 - 24.0f) / 62.0f; if (hh > 29.2f + skinW) hh = 29.2f + skinW; if (hh > rw[i * 3 + l]) rw[i * 3 + l] = hh; if (hh < skinW) hh = skinW; if (hh > rh[i * 3 + l]) rh[i * 3 + l] = hh; } }
+            if (r1 < 0) { float r0 = q[2] - (vd * (te - 1) + exS[i]); if (r0 >= 0) { int fo = (int)(r0 / ((vd + (exS[i + 1] - exS[i])) / 3)); if (fo > 3) fo = 3; edF[i * 3 + l] = 1; if (fo > rmF[i * 3 + l]) rmF[i * 3 + l] = (unsigned char)fo; } continue; }
+            /* measured on the real ramps: the slope is ~62 long and reaches roof height 24 before the end of its parts. Below ~12 the floor is the
+               ramp's lead-in capsule, steeper: Collider.bounds of Rigidbody/Capsule (live1 log rampb / bmove, the dump holds no collider geometry) x 10.1..29.9
+               (radius 9.9), y -23.5..14, 54.3 long from the span's start (f4542: capsule z 1833.3, rails end 1931.1: 97.8 before its end), so its axis rises
+               17.7 over 34.5 (1 / cos = 1.12391); the feet ride (radius + capR + skin) / cos - capR over the axis. Above the crossing (~38.8) the line again */
+            hh = 29.2f - 29.0f * (r1 - 24.0f) / 62.0f; { float hc = -23.5f + 9.9f + 17.7f / 34.5f * (97.8f - r1 - 9.9f) + (9.9f + hmR.capR + skinW) * 1.12391f - hmR.capR; if (hc < hh) hh = hc; } if (hh > 29.2f + skinW) hh = 29.2f + skinW; if (hh > rw[i * 3 + l]) rw[i * 3 + l] = hh; if (hh < skinW) hh = skinW; if (hh > rh[i * 3 + l]) rh[i * 3 + l] = hh; } }
     /* ray 2 (report G1): over a hole the first frame past the edge is free (no gravity after a frame with floor contact, Grounded stays), every later
        frame needs the ray to hit or the runner is Falling for good (UpdateMovement 0x1f4a0e8 clears Grounded, CheckFalling 0x1f4b698). So a step
-       holds only if one box lies under axis + skipZ from the first such frame to the step's end */
-    for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) { int o = i * 3 + k, fo = supF[o] > rmF[o] ? supF[o] : rmF[o], pS = i > 0 ? (sup[o - 3] >= 20 || rw[o - 3] != -1000) : fo > 0, n1 = pS ? fo + 2 : 1, kk; float lx = (k - 1) * 20.0f, bv = 0, hv = 0;
+       holds only if one box lies under axis + skipZ from the first such frame to the step's end. In step 0 a support's end in it (edF) gives that frame
+       too; none and still grounded: the free frame was the snap's, every frame needs the ray */
+    for (i = 0; i < STEPS; i++) for (k = 0; k < 3; k++) { int o = i * 3 + k, fo = supF[o] > rmF[o] ? supF[o] : rmF[o], pS = i > 0 ? (sup[o - 3] >= 20 || rw[o - 3] != -1000) : fo > 0 || edF[o], n1 = pS ? fo + 2 : 1, kk; float lx = (k - 1) * 20.0f, bv = 0, hv = 0;
         for (kk = 0; kk < lcnt[i]; kk++) { const float *q = bx + list[i * LCAP + kk] * 8; float ab = (v + q[6]) * dt, zS = ab * i + exS[i], zE = ab * (i + 1) + exS[i + 1], fr = (zE - zS) / 3;
             if (!(q[0] < lx + hwX && q[1] > lx - hwX) || q[5] - zE < skipZ) continue;
             if (SUPB(q) && n1 <= 3 && q[4] - (zS + n1 * fr) <= skipZ && q[3] > bv) bv = q[3];
@@ -362,7 +386,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     for (i = 0; i < STEPS; i++) { unsigned char f = 0; for (k = 0; k < 3; k++) { if (cLo[i * 3 + k]) f |= 1; if (rw[i * 3 + k] != -1000) f |= 2; }
         for (k = 0; k < npw; k++) if (pwS[k] == i) f |= 4;
         stF[i] = f; }
-    cur[0].lane = (signed char)st[0]; cur[0].lc = (signed char)st[1]; cur[0].ldir = (signed char)st[2]; cur[0].rem = cur[0].lc > 0 ? LOFF0(cur[0].lc) : 0; cur[0].rate = dL; pr0 = cur[0].lc >= nL;   /* the bot's lc nL: pressed, the press step still to come */
+    cur[0].lane = (signed char)st[0]; cur[0].lc = (signed char)st[1]; cur[0].ldir = (signed char)st[2]; cur[0].rem = cur[0].lc > 0 ? LOFF0(cur[0].lc) : 0; cur[0].rate = dL; pr0 = cur[0].lc >= nL; cur[0].so = 0;   /* the bot's lc nL: pressed, the press step still to come */
     /* a lane change under way, from the game's LaneStateInfo ([26] elapsed, [27] duration, [28] source in lane units, [29] target + 1): x is
        20 * lerp(source, target, elapsed / duration) and moves 20 * |target - source| / duration a second (a turn-back keeps the speed of a new
        change, a cancelled one goes back slower). Taken as it is (report L5, board audit H: the nearest step of the table was up to 3 off and
@@ -370,11 +394,11 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     if (st[27] > 0.01f && st[29] > -0.5f && st[29] < 2.5f) {   /* [29] 0..2: a change to the left lane counts too (> 0.5 left it to the table) */ float p = st[26] / st[27], tx = (st[29] - 1) * 20.0f, x, off, fr = st[29] - 1 - st[28], rt;
         p = p < 0 ? 0 : p > 1 ? 1 : p; x = (st[28] + fr * p) * 20.0f; off = tx > x ? tx - x : x - tx; if (fr < 0) fr = -fr; rt = 20.0f * fr / st[27] * dt;
         cur[0].lane = (signed char)(st[29] + 0.5f); cur[0].rem = off > 0.01f ? off : 0; cur[0].rate = rt > 0.05f ? rt : dL;
-        cur[0].ldir = (signed char)(st[29] - 1 > st[28] ? 1 : -1); cur[0].lc = (signed char)LCN(cur[0].rem, cur[0].rate); pr0 = 0; }
+        cur[0].ldir = (signed char)(st[29] - 1 > st[28] ? 1 : -1); cur[0].lc = (signed char)LCN(cur[0].rem, cur[0].rate); pr0 = 0; cur[0].so = (unsigned char)(rne(st[28]) == (int)(st[29] + 0.5f) - 1); }
     cur[0].y = st[3]; cur[0].vy = st[4]; cur[0].air = (signed char)st[5]; cur[0].dive = (signed char)st[6]; cur[0].roll = (signed char)st[7];
     if (cK < 0 || cK > 60) cK = 0;
     if (cjK < 0 || cjK > 60) cjK = 0;
-    cur[0].score = 0; cur[0].eh = 0; cur[0].em = 0; cur[0].sh = 0; cur[0].sw = (unsigned char)sw0; cur[0].sn = 0; cur[0].ev = 0; cur[0].fd = (unsigned char)(diveV > diveB + 0.5f || diveV < diveB - 0.5f); { float tv0 = cur[0].lc > 0 ? (st[22] >= minT ? 60 : st[22] / (v * dt)) : 0; cur[0].tv = (unsigned char)(tv0 > 60 ? 60 : tv0 < 0 ? 0 : tv0); }   /* travel already past the minimum: turning back is open now (rounded down to whole steps it read 0 after the first three frames, the turn-back the plan relied on was refused and the runner ran into a train's side: died) */ cur[0].sr = (unsigned char)(cur[0].lc > 0 && ((int)st[69] & 5) == 5); cur[0].gl = (unsigned char)!(st[5] > 0.5f); cur[0].p0 = (unsigned char)(st[5] > 0.5f ? st[14] : 0); cur[0].jc = (unsigned char)(st[32] >= 0.5f); cur[0].p1 = (unsigned char)(st[5] > 0.5f && !(st[6] > 0.5f) ? st[15] : 0);
+    cur[0].score = 0; cur[0].eh = (unsigned short)(st[70] >= 0.5f && st[70] < nb + 0.5f ? (int)(st[70] + 0.5f) : 0); cur[0].em = 0;   /* eh: the game's own EntityHitThisMove (st[70]), a side or corner hit before this plan; 0 = none or not read */ cur[0].sh = 0; cur[0].sw = (unsigned char)sw0; cur[0].sn = 0; cur[0].ev = 0; cur[0].fd = (unsigned char)(diveV > diveB + 0.5f || diveV < diveB - 0.5f); { float tv0 = cur[0].lc > 0 ? (st[22] >= minT ? 60 : st[22] / (v * dt)) : 0; cur[0].tv = (unsigned char)(tv0 > 60 ? 60 : tv0 < 0 ? 0 : tv0); }   /* travel already past the minimum: turning back is open now (rounded down to whole steps it read 0 after the first three frames, the turn-back the plan relied on was refused and the runner ran into a train's side: died) */ cur[0].sr = (unsigned char)(cur[0].lc > 0 && ((int)st[69] & 5) == 5); cur[0].gl = (unsigned char)!(st[5] > 0.5f); cur[0].p0 = (unsigned char)(st[5] > 0.5f ? st[14] : 0); cur[0].jc = (unsigned char)(st[32] >= 0.5f); cur[0].p1 = (unsigned char)(st[5] > 0.5f && !(st[6] > 0.5f) ? st[15] : 0);
     cur[0].cv = (unsigned char)(cK > 0); cur[0].cy = 0; if (cur[0].cv || cjK > 0) cur[0].p1 = 0;   /* on the curve, also on the ground (a touchdown before its end does not end it, below). st[15], the phase in the fitted table, counts only in snaps without both blocks */
     n = 1;
     /* plan only as far as the world is actually known: up to the end of the farthest sensed obstacle. Beyond it the
@@ -403,7 +427,8 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             nbr++; }
           nB = nbr; }
         for (s = 0; s < n; s++) for (a = 0; a < 5; a++) for (br = 0, frk = 0; br <= frk; br++) {
-            S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, wasAir, edgeJ = 0, jl = 0, dl = 0, sHit = 0, lcB = 0, dk = 0, stum = 0, eff = 0, canc = 0, prs = 0, flp = 0; float xcan = 0, xs, remP, yAct, cvY = 0, cvV = 0; int cvOn; const float h3 = dt / 3;
+            S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, wasAir, edgeJ = 0, jl = 0, dl = 0, sHit = 0, lcB = 0, dk = 0, stum = 0, eff = 0, canc = 0, prs = 0, pz, flp = 0; float xcan = 0, xs, remP, yAct, cvY = 0, cvV = 0; int cvOn; const float h3 = dt / 3;
+            float vJ = 0, dvS = 0, fq[8]; int nfS = 0, cjS = 0;   /* for the frames of the first step (fq, below): the jump's speed, the dive's, the falling frames off an edge, a curve jump */
             unsigned int h; int key, yb, vb;
             if (i == 0 && a && !canAct) continue;
             cp(&t, &cur[s]); if (t.sw) t.sw--; yAct = t.y; if (br) t.ev = (unsigned short)(eid * 2 + 1);   /* y as the step begins: a dive moves t.y before yPrev is taken */
@@ -414,18 +439,19 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 if (!(ahead[i] > 0 || nr > 0 || coinA[i])) continue;
                 if (t.lc == 1 && d != -t.ldir) continue;
                 if (t.lc > 1) {
-                    /* turning back in the middle of a lane change (ChangeLane's reversal branch 0x1f4953c..0x1f49890): only against the current direction and after the minimum travel; the target becomes the lane on that side, the roll is kept. Duration = T * the part of a lane left and Elapsed = 0: the speed of a new change. The press is taken a frame into the step (the input queue), so one frame still goes the old way and two come back, dL/3 net (report L2: a whole step back put the plan 5.8 ahead of the game, f73581; died at f73597). On the last step (lc 1, already standing in the lane) the change is over by the time the press lands: that is a fresh change with its slow first step, not a turn-back (counted as a turn-back it was one step too fast in the plan; the press was put off by a step and the runner hit a gate wall: died) */
+                    /* turning back in the middle of a lane change (ChangeLane's reversal branch 0x1f4953c..0x1f49890): only against the current direction and after the minimum travel (RunDistanceWhileLaneChanging, not reset here); the roll is kept. TargetLane = Round(x / 20), plus the press's direction when Round(old source) differs from it; source = x / 20. A change A -> B turned back comes to A wherever it was; the press after that goes to B again only if the first came past the middle (source rounds to B). Turned back before the middle (so), the next press is taken and changes nothing (live1: all 21 "no effect" rejects, the runner went back into the lane it was leaving): not planned. Duration = T * the part of a lane left and Elapsed = 0: the speed of a new change. The press is taken a frame into the step (the input queue), so one frame still goes the old way and two come back, dL/3 net (report L2: a whole step back put the plan 5.8 ahead of the game, f73581; died at f73597). On the last step (lc 1, already standing in the lane) the change is over by the time the press lands: that is a fresh change with its slow first step, not a turn-back (counted as a turn-back it was one step too fast in the plan; the press was put off by a step and the runner hit a gate wall: died) */
                     float r1;
                     if (t.ldir == 0 || d != -t.ldir || minT < 0 || t.tv * vdi < minT) continue;
-                    r1 = t.rem - t.rate / 3; if (r1 < 0) r1 = 0;
+                    if (t.so) continue;
+                    r1 = t.rem - t.rate / 3; if (r1 < 0) r1 = 0; t.so = (unsigned char)(r1 >= 10.0f);   /* the new source: x as the press is taken */
                     t.lane = (signed char)nl; t.ldir = (signed char)d; t.rem = 20.0f - r1; t.rate = dL; t.eh = 0; t.em = 0; prs = 1;
                 } else {
                 /* StartedOnRamp = TouchingRamp at the press (ChangeLane 0x1f49624 / 0x1f49654): a ramp under the capsule's centre or met by the ray forward from it, both 50 long (UpdateMovement 0x1f4a248 / 0x1f4a39c) */
                 { int jr = i + (int)(50.0f / vd), o = i * 3 + t.lane; if (jr >= STEPS) jr = STEPS - 1; jr = jr * 3 + t.lane; t.sr = (unsigned char)(rw[o] != -1000 || (rw[jr] != -1000 && rw[jr] >= t.y + (t.roll > 0 ? hmL.hC : hmR.hC) / 2)); }
-                t.tv = 0; t.lane = (signed char)nl; t.lc = 1; t.rem = 20.0f; t.rate = dL; t.eh = 0; t.em = 0; prs = 1; t.ldir = (signed char)d; if (t.roll > 0 && !t.dive) t.roll = (signed char)(t.air ? -t.roll : -2);   /* a lane change ends the roll (ChangeLane: Rolling -> Running). On the ground the roll clip is cut 2-5 frames later and a new roll is clean after that; in the air nothing cuts it, so a roll started before the old clip runs out dies with it */ }
+                t.tv = 0; t.so = 0; t.lane = (signed char)nl; t.lc = 1; t.rem = 20.0f; t.rate = dL; t.eh = 0; t.em = 0; prs = 1; t.ldir = (signed char)d; if (t.roll > 0 && !t.dive) t.roll = (signed char)(t.air ? -t.roll : -2);   /* a lane change ends the roll (ChangeLane: Rolling -> Running). On the ground the roll clip is cut 2-5 frames later and a new roll is clean after that; in the air nothing cuts it, so a roll started before the old clip runs out dies with it */ }
             } else if (a == 3) {
                 float v0 = (snk > 0 && i >= snk) ? v0n : v0s; const int air0 = t.air;   /* air0: airborne before this jump (t.air is set below) */
-                if (noJ) continue;
+                if (noJ && (t.cv || cK <= 0)) continue;
                 if (t.air && !(t.p0 > 0 && !t.jc)) continue;   /* get_CanJump 0x1f484c8 reads no state: a dive (DivingState.ProcessInput 0x2029c80 swallows only Down) jumps while the window holds. With JumpCount > 0 or the window gone the game asks get_HasMultiJumpsRemaining 0x1f498b8 (JumpCount < JumpLimit, JumpLimit > 1; then AirJumpHeight): double-jump abilities (st[33], st[34]) are not modelled */
                 /* a jump taken after running off an edge (the game's forgiving window) is a last resort: its end is not
                    known to the frame (planned for the last step of the window, the game no longer took it, died) */
@@ -433,7 +459,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 if (avoid && coinA[i]) { /* no-pickups mode: a jump over coins is a reason to jump */ } else if (t.y > 20 ? !(endA[i * 3 + t.lane] || (lowA[i * 3 + t.lane] & 8)) : !((lowA[i * 3 + t.lane] & (1 | 64)) || (CURVEJ(v0) && (lowA[i * 3 + t.lane] & 32)))) continue;
                 if (t.y > 20 && (sup[i * 3 + t.lane] < 20 || (i + 1 < STEPS && sup[(i + 1) * 3 + t.lane] < 20))) edgeJ = 1;
                 if (t.y > 20 && t.lc > 0 && sup[i * 3 + t.lane] < 20) continue;   /* sliding sideways off a roof: the game no longer takes the jump (seen) */
-                t.air = 1; t.vy = v0; if (t.roll > 0) { int lk = CURVEJ(v0) ? 5 : 4; t.roll = (signed char)-(t.roll + 1 < lk ? t.roll + 1 : lk); } t.dive = 0;   /* a jump out of a roll: the clip's end event comes 9-12 frames after the jump (sneakers 12-15), never after the clip's own end (rollend log: 12-14 frames at any age, report R5) */   /* JumpCount 1; TimeSinceGroundedLast stands still while rising (Jumping ticks it only once CheckFalling makes it Falling, 0x202a688): a full window from the ground */ if (!air0) t.p0 = (unsigned char)fjP[0]; t.jc = 1; jl = 1; t.cv = 0; t.p1 = 0; if (CURVEJ(v0)) { t.p1 = 1; t.vy = 0; t.cy = (unsigned short)(t.y <= 0 ? 0 : t.y >= 1023 ? 65535 : t.y * 64 + 0.5f); }   /* a new jump replaces the curve of the old one */
+                t.air = 1; t.vy = v0; vJ = v0; if (t.roll > 0) { int lk = CURVEJ(v0) ? 5 : 4; t.roll = (signed char)-(t.roll + 1 < lk ? t.roll + 1 : lk); } t.dive = 0;   /* a jump out of a roll: the clip's end event comes 9-12 frames after the jump (sneakers 12-15), never after the clip's own end (rollend log: 12-14 frames at any age, report R5) */   /* JumpCount 1; TimeSinceGroundedLast stands still while rising (Jumping ticks it only once CheckFalling makes it Falling, 0x202a688): a full window from the ground */ if (!air0) t.p0 = (unsigned char)fjP[0]; t.jc = 1; jl = 1; t.cv = 0; t.p1 = 0; if (CURVEJ(v0)) { cjS = 1; t.p1 = 1; t.vy = 0; t.cy = (unsigned short)(t.y <= 0 ? 0 : t.y >= 1023 ? 65535 : t.y * 64 + 0.5f); }   /* a new jump replaces the curve of the old one */
             } else if (a == 4) {
                 if (t.air) {
                     /* roll in mid-air = fast descent. Worth trying when it gets us down before an obstacle, under a bar,
@@ -442,7 +468,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     if (t.dive || t.roll != 0) continue;   /* any height: Dive 0x1f48c9c asks only Grounded (+0xd0), t.air here (report R4; was: not under y 1.5) */
                     /* no height limit: the -317 from pogo height (was: no dive over 70) was the fast dive, diveV now (Dive 0x1f48c9c: no height check) */   /* rolled off a roof end: the game takes no dive until the roll is over (4 presses ignored, died) */   /* works at any fall speed, it only has to come before touchdown */
                     if (!((lowA[i * 3 + t.lane] & 6) || (!avoid && t.y > 12 && (lowA[i * 3 + t.lane] & 128)) || (t.y > 31 && (sup[i * 3 + t.lane] >= 20 || sup[j3 * 3 + t.lane] >= 20)))) continue;
-                    { const float dv = t.fd ? diveV : diveB; t.dive = 1; t.p1 = 0; t.roll = (signed char)rollN; dl = 1; t.vy -= g * h3; t.y += t.vy * h3; t.y -= (2.0f / 3) * dt * dv + g * dt * dt / 3; t.vy = -dv - (2.0f / 3) * g * dt; } }   /* one frame of the old fall, then Velocity.y = DiveSpeed (whatever the fall speed was) and two dive frames */   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
+                    { const float dv = t.fd ? diveV : diveB; dvS = dv; t.dive = 1; t.p1 = 0; t.roll = (signed char)rollN; dl = 1; t.vy -= g * h3; t.y += t.vy * h3; t.y -= (2.0f / 3) * dt * dv + g * dt * dt / 3; t.vy = -dv - (2.0f / 3) * g * dt; } }   /* one frame of the old fall, then Velocity.y = DiveSpeed (whatever the fall speed was) and two dive frames */   /* the game sets the dive speed even on a faster fall (Dive: Velocity.y = DiveSpeed, no comparison) */   /* the dive bites a little into the step: first drop measured 3.7, then 5.1, 5.7 */   /* the roll timer starts at the dive, not at touchdown (measured) */
                 else { if (t.roll != 0 || !(lowA[i * 3 + t.lane] & (t.y > 20 ? 10 : 2))) continue; t.roll = (signed char)rollN; t.cv = 0; t.p1 = 0; }   /* on the ground Dive 0x1f48c9c switches to Rolling: a curve still running ends */   /* on a roof: also under a gate lintel / tunnel edge */
             }
             if (a) cost = a <= 2 ? 0.30f + 0.0002f * i : 0.40f + 0.0004f * i;   /* a jump or roll costs more than a lane change (was 0.08): in the air there is no steering, so when a sidestep does the same job it is the safer move. Survival is not affected, and one coin (1.5) still pays for either */
@@ -455,8 +481,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             xa = xs;
             lcB = t.lc; if (lcB > 0 && t.tv < 60) t.tv++;
             remP = t.rem;   /* from the target as the step begins (after a turn-back: from the new one) */
+            pz = prs || (i == 0 && pr0);   /* a press is handed over in this step: x stands in its first frame */
             if (t.lc > 0) {   /* the press step moves two of its three frames; the step after x reaches the lane the flag is still up (ApplyLaneChangeVelocity clears it once Elapsed > Duration and x is there, 0x1f4af54) */
-                if (prs || (i == 0 && pr0)) t.rem -= (2.0f / 3) * t.rate; else if (t.rem <= 0.01f) t.lc = 0; else t.rem -= t.rate;
+                if (pz) t.rem -= (2.0f / 3) * t.rate; else if (t.rem <= 0.01f) t.lc = 0; else t.rem -= t.rate;
                 if (t.rem < 0.01f) t.rem = 0;
                 if (t.lc) t.lc = (signed char)LCN(t.rem, t.rate); }
             xb = (t.lane - 1) * 20.0f - (t.lc > 0 ? t.ldir * t.rem : 0);
@@ -475,7 +502,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             if (cvOn && !t.air && cvY > t.y + 0.05f) t.air = 1;
             if (cvOn && t.air) { t.y = cvY; t.vy = cvV; }
             else if (cvOn) { }
-            else if (t.air && t.p1) { t.y += CJD(t.p1); t.vy = 0; if (++t.p1 > 13) t.p1 = 0; }   /* no table from the bot: the fitted one (H 40, T 0.632, gravity 200 only) */
+            else if (t.air && t.p1) { cjS = 1; t.y += CJD(t.p1); t.vy = 0; if (++t.p1 > 13) t.p1 = 0; }   /* no table from the bot: the fitted one (H 40, T 0.632, gravity 200 only) */
             else if (t.air) { if (jl) { t.y += (2.0f / 3) * dt * t.vy - g * dt * dt / 3; t.vy -= (2.0f / 3) * g * dt; } else if (!dl) { t.y += t.vy * dt - (2.0f / 3) * g * dt * dt; t.vy -= g * dt; } if (t.p0 && !t.dive && !(t.jc && t.vy > 0)) t.p0--; }   /* the game's own integration, three frames to a step: each frame the speed first, then the position (read from UpdateMovement / ApplyGravity); a jump takes effect one frame into the step */   /* jl: the jump starts a third of a step late (measured y 3.0, vy 83 one tick after take-off) */
             yRaw = t.y;
             /* coming down past the roof we are leaving sideways: the game decides frame by frame, from the exact x. Reaching roof
@@ -488,8 +515,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                         t.y = top + skinW; t.air = 0; t.fd = 0; t.jc = 0; t.vy = 0; t.p0 = 0; t.gl = 1; sHit = 1;
                         if (t.dive) { t.dive = 0; if (t.roll <= 0) t.roll = (signed char)rollN;
                             if (sup[i * 3 + ol] < 20) { t.air = 1; t.gl = 0; t.roll = (signed char)rollN; t.p0 = cur[s].p0; } }   /* caught out of a dive on a roof that ends in this step: Rolling, off the end in the air; the jump window off the end is what TimeSinceGroundedLast (+0xd4) left before the dive: Diving neither counts nor clears it and the touchdown frame only clears JumpCount (0x1f4a164); off the end StickToGround finds no ground and the time runs on (0x1f4b3e8). Seen dying here: dives late in a fall, the window long gone (f105657) */
-                        if (xo > ROOFHW + 0.5f * hmR.capR) { stum++; flp = 1;   /* cancelled: back from the contact at 0.5 s a lane (CancelLaneChanging) */
-                            t.lane = (signed char)ol; t.ldir = (signed char)-t.ldir; t.rem = xo; t.rate = crate; t.lc = (signed char)LCN(xo, crate); remP = 20.0f - remP; sl = ol; }
+                        if (xo > ROOFHW + 0.5f * hmR.capR) { stum++; flp = 1;   /* cancelled: to Round(source) from the contact at 0.5 s a lane (CancelLaneChanging 0x1f4ad74); so: that is the target it has, only the speed changes */
+                            if (t.so) t.rem = 20.0f - xo; else { t.lane = (signed char)ol; t.ldir = (signed char)-t.ldir; t.rem = xo; remP = 20.0f - remP; sl = ol; }
+                            t.rate = crate; t.lc = (signed char)LCN(t.rem, crate); t.so = (unsigned char)(t.rem < 10.0f); }
                         break; }
                     yp = yf; } }
             Sf = skinW;
@@ -520,13 +548,18 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 else if (Sf < t.y - 1.0f) {
                     /* StickToGround (see skipZ above), on unless a lane change that did not start on a ramp is under way. Ray 1 (report G2): ground within
                        h / 2 + 1 under the feet keeps the runner grounded, sinking g * dt a frame. Ray 2 (G1): so does a surface skipZ ahead */
-                    int o3 = i * 3 + sl, stk = stkOn && !(lcB > 0 && !t.sr), fS = supF[o3] > rmF[o3] ? supF[o3] : rmF[o3]; float hc = t.roll > 0 ? hmL.hC : hmR.hC, sink = (g * h3 + 0.01f) * h3;
+                    int o3 = i * 3 + sl, stk = stkOn && !(lcB > 0 && !t.sr), fS = supF[o3] > rmF[o3] ? supF[o3] : rmF[o3]; if (plF[o3] > fS) fS = plF[o3]; float hc = t.roll > 0 ? hmL.hC : hmR.hC, sink = (g * h3 + 0.01f) * h3;
                     if (stk && Sf - skinW >= t.y - (hc / 2 + 1)) { t.y -= (t.gl ? 2 : 3) * sink; t.gl = 0; if (t.y <= Sf) { t.y = Sf; t.gl = 1; } }
                     else if (stk && ((brg[o3] >= t.y - 0.5f && brg[o3] <= t.y + hc / 2) || (brH[o3] >= t.y - 0.5f && brH[o3] <= t.y + hc / 2))) { t.y -= brN[o3] * sink; t.gl = 0; }
                     else {
-                    /* frames of this step that fall: the frame after the last floor contact has no gravity (the game skips it), the fall starts from rest in the one after. Forward off a roof end the frame is known from where the roof ends */
-                    int fo = (yPrev >= 20 && t.lc == 0 && !(a == 1 || a == 2)) ? fS : -1, nf = fo < 0 ? 1 : fo > 0 ? (fo >= 2 ? 0 : 1) : t.gl ? 2 : 3;
-                    if (nf > 0) { t.air = 1; t.vy = -g * h3 * nf; t.y -= g * h3 * h3 * nf * (nf + 1) / 2; t.p0 = (unsigned char)fjP[nf]; }
+                    /* frames of this step that fall. The first frame without floor contact (A) is free: Grounded stays as |vy| = 0.01 is not > MinimalVerticalSpeed
+                       (0x1f4a0e8..0x1f4a100), ApplyGravity adds nothing after a frame with Bottom (0x1f4b638); gravity, Falling (CheckFalling 0x1f4b698) from A + 1.
+                       A support's end in this step (edF) gives A from where it ends (fS frames still under the axis); none and grounded: A is behind us (at the
+                       snap), all 3 fall. The same during a lane change (neither reads the lane state; live1 L722, L873: lc 3, 3 frames). PROVISIONAL: A = the first
+                       frame the axis is past the box end (PhysX CCT contact, not in the game code). Off sideways (the step over the line between two lanes,
+                       as Sf above) the frame is not known here: the old guess, A = frame 2 */
+                    int fo = !(a == 1 || a == 2) && !(t.lc > 0 && t.rem <= 10.0f && remP > 10.0f && t.ldir != 0) ? fS : -1, nf = fo < 0 ? 1 : fo > 0 ? (fo >= 2 ? 0 : 1) : t.gl && edF[o3] ? 2 : 3;
+                    nfS = nf; if (nf > 0) { t.air = 1; t.vy = -g * h3 * nf; t.y -= g * h3 * h3 * nf * (nf + 1) / 2; t.p0 = (unsigned char)fjP[nf]; }
                     t.gl = 0; } }   /* walking off an edge: the first frame past it has no gravity yet, then the fall starts from rest (it was -23 and 0.9 at once: the plan ran 5-7 frames ahead of the game) */   /* walking off an edge: drops 0.9, 1.3, 1.8 per step (measured); a jump is still accepted for a moment */
             } else if (t.y <= Sf && yPrev >= Sf - 2.5f - rr && !(br && t.dive && Sf >= 20 && sup[iN * 3 + sl] < 20 && !supF[iN * 3 + sl])) { int dvE = t.dive && Sf >= 20 && sup[iN * 3 + sl] < 20; t.y = Sf;
                 /* the roof ends within a frame after this step (report R7): a frame of jitter and the dive is past it before it reaches the top.
@@ -558,15 +591,17 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                    the first frame already over its own roof, the plan stumbled at the edge it left behind and died */
                 float y0 = dl ? yAct : yPrev, fr = y0 - yRaw > 0 ? (y0 - t.y) / (y0 - yRaw) : 1; int fk = (int)(fr * 3); if (fk < fr * 3) fk++; if (fk < 0) fk = 0; if (fk > 3) fk = 3;   /* 0: under the top as the step begins, met at its start */
                 { float xt = La + (Lb - La) * fk / 3.0f;
-                if (xt < ROOFHW + hmR.capR && xt > ROOFHW + 0.5f * hmR.capR) { stum++;   /* cancelled: back to the old lane at 0.5 s a lane */
-                    t.lane = (signed char)(t.lane - t.ldir); t.ldir = (signed char)-t.ldir; t.rem = 20.0f - Lb; t.rate = crate; t.lc = (signed char)LCN(t.rem, crate); } } }
+                if (fk >= supA[i * 3 + sl] && xt < ROOFHW + hmR.capR && xt > ROOFHW + 0.5f * hmR.capR) { stum++;   /* cancelled: back to the old lane (Round(source); so: the target stays) at 0.5 s a lane */
+                    if (t.so) t.rem = Lb; else { t.lane = (signed char)(t.lane - t.ldir); t.ldir = (signed char)-t.ldir; t.rem = 20.0f - Lb; }
+                    t.rate = crate; t.lc = (signed char)LCN(t.rem, crate); t.so = (unsigned char)(t.rem < 10.0f); } } }
             lo = (wasAir || t.air) ? (yPrev < t.y ? yPrev : t.y) : t.y;   /* running up a ramp: only where we are now counts */
             hi = (yPrev > t.y ? yPrev : t.y) + ((t.roll > 0 && !t.dive) ? hdRoll : hdRun)   /* low only while rolling on a surface: a dive under a gate lintel was a crash (seen) */;
             for (kk = 0; kk < nB && !dead; kk++) {
                 const BR *r = brec + kk; float tol;
                 if (r->x1 <= xmin || r->x0 >= xmax) continue;
-                if (r->f0 >= 1 && xa != xb && (r->x1 <= xb - hwX || r->x0 >= xb + hwX)) continue;   /* moving sideways, and its front only arrives after this step ends (within the margin): only where the step ends counts. Fronts that arrive inside the step keep the whole sweep (a later press against a gate wall died) */   /* earlier: only where we are from the moment its front arrives counts (a barrier met just after a lane change was counted against the whole sideways sweep; the board was called for nothing) */
-                if (r->low && r->f0 > 0 && r->f0 < 1 && xa != xb) { float xf = xa + (xb - xa) * r->f0; if (r->x1 <= (xf < xb ? xf : xb) - hwX || r->x0 >= (xf > xb ? xf : xb) + hwX) continue; }   /* a low barrier whose front arrives inside the step: only the sweep from that moment on counts (board audit F, f46059: a barrier met just after a lane change was charged with the whole sweep). High boxes keep the whole sweep (the gate wall above) */
+                if (r->f0 >= 1 && xa != xb && (r->x1 <= xb - hwX || r->x0 >= xb + hwX)) continue;   /* moving sideways, and its front only arrives after this step ends (within the margin): only where the step ends counts. Fronts that arrive inside the step: a low barrier's below, a high box keeps the whole sweep */   /* earlier: only where we are from the moment its front arrives counts (a barrier met just after a lane change was counted against the whole sideways sweep; the board was called for nothing) */
+                if (r->low && r->f0 > 0 && r->f0 < 1 && xa != xb) { float xf = xa + (xb - xa) * (pz ? (r->f0 * 3 > 1 ? (r->f0 * 3 - 1) / 2 : 0) : r->f0);
+                    if (r->x1 <= (xf < xb ? xf : xb) - hwX || r->x0 >= (xf > xb ? xf : xb) + hwX) continue; }   /* a low barrier whose front arrives inside the step: only the sweep from that moment on counts (board audit F, f46059: a barrier met just after a lane change was charged with the whole sweep). On a press step x stands still in the first frame (the input queue) and moves in the other two: xf and xF below. High boxes keep the whole sweep (a press against a gate wall died, 2f2e803). Before its front reaches the capsule a high box has no overlap in z and no contact either (OnControllerColliderHit 0x1f44dec runs only on a Move contact), so this is stricter than the game: the false side stumble on the pole of f13849 stays. Taking it for high boxes too (p6) lost the stumble live1 had in 7 plans before real stumbles (stumplan f13781..f23010: the game's x about a frame behind the plan's, the front about a frame early) and, with the wide corner rule, made board call f73587 live where the game killed */
                 /* One step of slack: an obstacle that would be hit if we were one step further on (frame times jitter by about
                    a frame, a planner step is three) is not a crash but a marked step. Marked steps cost score and, at the
                    end, the plan with the fewest of them wins, whatever its score: a route keeps its safety step wherever
@@ -585,15 +620,15 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     float f0 = r->f0, yA = yPrev + (yRaw - yPrev) * f0;
                     /* coming down short of a roof's top as its front arrives (report C4): within LowerImpactHeightRatioThreshold of the height under
                        it the game sets the runner on the roof and it stumbles (LowerFrontal: an arrival 0.3 under the edge stumbled, f125936 -> f125940
-                       the same on a barrier); lower, a frontal hit. Clean only from top + 0.2 up, as before (the game's own clean limit, 0.4 radius
-                       under the top by its normal threshold, is not measured) */
+                       the same on a barrier); lower, a frontal hit. Clean down to hitKind's 0.4 radius gate under the top (less one frame of the vertical
+                       motion with the frame margin; PROVISIONAL there), a landing on the top */
                     if (f0 > 0 && f0 <= 1 && yA < r->y1 + skinW) {
                         const HM *hm = (t.roll > 0 && !t.dive) ? &hmL : &hmR;
                         int oc = hitKind(r, brec, nB, hm, yA, hm->hC, fm ? (yRaw > yPrev ? yRaw - yPrev : yPrev - yRaw) / 3 : 0, xa + (xb - xa) * f0, xb, lcB > 0 && t.ldir != 0, t.ldir);
                         /* the feet over the top itself, less than a skin width short of resting on it (report G10: a step off a roof into a short hole during a lane change, 0.06 down, f199203):
                            the box's face is all under the feet and the capsule's round bottom meets the edge. PROVISIONAL (pending the live ImpactFrameState log, G4/C8): OnControllerColliderHit's early exit
                            (0x1f44fc4..0x1f44fe4) needs normal.z >= -0.8 (.rodata 0xceaf9c), |normal.x| <= 0.5 and the contact point at or over centre.y - height/2 + 0.9 radius
-                           (0xceadd8), and a contact at the feet lies under that, so this exit does not explain it; kept as a landing because the corpus case lived. Marked */
+                           (0xceadd8); a contact under that point with such a normal goes to the ground branch (0x1f451d0 -> 0x1f452f4): no impact, a landing (hitKind's 0.4 radius rule) */
                         if (oc == OC_CLEAR) { t.y = r->y1 + skinW; t.air = 0; t.fd = 0; t.jc = 0; t.vy = 0; t.p0 = 0; t.gl = 1; lo = r->y1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0; sHit = 1; }
                         else {
                         if (oc != OC_LOWER) { dead = 1; dk = DK_LAND; break; }
@@ -609,7 +644,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                     else {
                         const HM *hm = (t.roll > 0 && !t.dive) ? &hmL : &hmR; const float hT = (t.roll > 0 && !t.dive) ? hTopRoll : hTopRun, hM = (t.roll > 0 && !t.dive) ? hdRoll : hdRun;
                         int air2 = wasAir || t.air, inX = xa > r->x0 && xa < r->x1, chg = lcB > 0 && t.ldir != 0, oc, real;
-                        float fc = (r->fP - hm->capR) / r->ab, fq = r->fP < 0 ? 0 : FRAC(fc), yF = yPrev + (yRaw - yPrev) * fq, xF = xa + (xb - xa) * fq, sx0, sx1, dyf = fm ? (yRaw > yPrev ? yRaw - yPrev : yPrev - yRaw) / 3 : 0;
+                        float fc = (r->fP - hm->capR) / r->ab, fq = r->fP < 0 ? 0 : FRAC(fc), yF = yPrev + (yRaw - yPrev) * fq, xF = xa + (xb - xa) * (pz ? (fq * 3 > 1 ? (fq * 3 - 1) / 2 : 0) : fq), sx0, sx1, dyf = fm ? (yRaw > yPrev ? yRaw - yPrev : yPrev - yRaw) / 3 : 0;
                         /* over us already as the step began (its front behind the axis), in the air: a ceiling (report C2-ceil / C5). The head meeting it
                            from below is no hit at all (OnControllerColliderHit leaves early for that normal, 0x1f44fd4..0x1f44fe4): the capsule stops
                            under it and the vertical speed goes on (MotorState.OnCollision 0x20294f8 skips a downward normal); a curve jump holds that
@@ -638,7 +673,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                         if (oc == OC_KILL) { dead = 1; dk = r->low ? DK_LOW : DK_FRONT; break; }
                         /* the box this lane change already stumbled on: the game ignores it until the next press (EntityHitThisMove, motor+0x128: CheckSideImpact
                            0x1f4bd04 and the corners in CheckFrontalImpact 0x1f4b6cc; ChangeLane clears it). Going back slowly after a cancel the runner stays by its side */
-                        if (oc == OC_CLEAR) { sHit = 1; continue; }
+                        if (oc == OC_CLEAR) { if (t.vy <= 0 && t.y < r->y1 + skinW && xb > r->x0 && xb < r->x1 && r->eE > 0) { t.y = r->y1 + skinW; t.air = 0; t.fd = 0; t.jc = 0; t.vy = 0; t.p0 = 0; t.gl = 1; lo = r->y1; if (t.dive && t.roll == 0) t.roll = (signed char)rollN; t.dive = 0; } sHit = 1; continue; }
                         if (oc != OC_LOWER && t.eh == r->id + 1) continue;   /* side and corner hits only, changing lane or not (0x1f4bd34..0x1f4bd48 compares before any IsChangingLane check) */
                         if (!real) { sHit = 1; if (t.em != r->id + 1) { stum++; t.em = (unsigned short)(r->id + 1); } continue; }   /* a margin contact does not set eh: the real one a step later still cancels the change, but it is charged once */
                         if (oc != OC_LOWER) t.eh = (unsigned short)(r->id + 1);
@@ -657,7 +692,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 else { if (stum) { t.sw = (unsigned char)winS; if (t.sn < 250) t.sn++; t.score -= 200.0f; }   /* about a whole plan's worth: the beam keeps a stumbling state only where clean ones run short */
                     if (canc && t.ldir != 0) { int nl = t.lane - t.ldir; float off = (nl - 1) * 20.0f - xcan; if (off < 0) off = -off; if (off > 20) off = 20;
                         /* back from where the side stopped it, at 0.5 s a lane whatever the speed (CancelLaneChanging: Duration = 0.5 * |target - x / 20|, report L3: the plan had it back in the lane 3x too soon) */
-                        t.lane = (signed char)nl; t.ldir = (signed char)-t.ldir; t.rem = off; t.rate = crate; t.lc = (signed char)LCN(off, crate); } } }
+                        if (t.so) t.rem = 20.0f - off;   /* Round(source) is the target already: it stays */
+                        else { t.lane = (signed char)nl; t.ldir = (signed char)-t.ldir; t.rem = off; }
+                        t.rate = crate; t.lc = (signed char)LCN(t.rem, crate); t.so = (unsigned char)(t.rem < 10.0f); } } }
             /* under a ramp: where the step ends the capsule overlaps its width (RAMPHW + the radius) below its surface. The whole sideways sweep
                plus 3 used to count, so a runner moving off a ramp's edge died under it with the step's end height (f151071: cause 32, while the
                game's kill was the train in the lane it went to) */
@@ -686,6 +723,28 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             /* after a roll the character stands for a moment before the next one can start: a second roll chained onto
                the first left it upright for a frame under a bar (died twice). Negative = steps of that pause left. */
             if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -1; } else if (t.roll < 0) t.roll++;   /* low for the moves of press+1..+clip (rollN whole steps), one standing step, then Down is free again (RollFinished clears the flag) */
+            /* the first step frame by frame, for the bot's drift check (bot.ts): y, vy, x and air after its frames 1 and 2 (frame 3 is the step's end,
+               out[36..43]). In a frame the game moves the motor first (UpdateMovement), then hands over the queued press (ProcessQueueInput, which the
+               bot's hook follows): a press sent with this plan moves nothing in frame 1 and has set its speed by then (Jump: CharacterMotor.ForceRelativeJump 0x1f41830 stores Velocity.y = v0;
+               Dive: -DiveSpeed), frames 2 and 3 move with it under gravity. The closed forms of the step above, a frame at a time */
+            if (i == 0) {
+                const S *c0 = &cur[s]; float y = yAct, vy = c0->air ? c0->vy : 0, ar, xE = (t.lane - 1) * 20.0f - (t.lc > 0 ? t.ldir * t.rem : 0), x1; int f;
+                for (f = 1; f <= 2; f++) {
+                    ar = c0->air;
+                    if (cvOn || cjS) { y = yAct + (t.y - yAct) * f / 3.0f; vy = t.vy; ar = t.air; }   /* a curve jump: its table holds the steps' ends only */
+                    else if (jl) { if (f == 2) { vy = vJ - g * h3; y += vy * h3; } else vy = vJ; ar = f == 2 || c0->air; }
+                    else if (dl) { if (f == 1) { vy -= g * h3; y += vy * h3; vy = -dvS; } else { vy = -dvS - g * h3; y += vy * h3; } ar = 1; }
+                    else if (c0->air) { vy -= g * h3; y += vy * h3; ar = 1; }
+                    else if (nfS > 0) { int mf = f - (3 - nfS); if (mf > 0) { vy = -g * h3 * mf; y = yAct - g * h3 * h3 * mf * (mf + 1) / 2; ar = 1; } }   /* off an edge: 3 - nf frames still on it */
+                    else { y = yAct + (t.y - yAct) * f / 3.0f; vy = 0; ar = 0; }   /* ground to ground: a ramp's rise taken evenly */
+                    if (!t.air && ar && !cvOn && !cjS && vy <= 0 && y <= t.y) { y = t.y; vy = 0; ar = 0; }   /* came down inside the step */
+                    fq[(f - 1) * 4] = y; fq[(f - 1) * 4 + 1] = ar ? vy : 0; fq[(f - 1) * 4 + 3] = ar;
+                }
+                /* x: the press's step stands in frame 1 (a turn-back still goes the old way there), the two frames after it share the step's travel */
+                if (prs && c0->lc > 1) { float o1 = c0->rate / 3; if (o1 > c0->rem) o1 = c0->rem; x1 = xs + c0->ldir * o1; fq[2] = x1; fq[6] = x1 + (xE - x1) / 2; }
+                else if (prs || (pr0 && lcB > 0)) { fq[2] = xs; fq[6] = xs + (xE - xs) / 2; }
+                else { fq[2] = xs + (xE - xs) / 3; fq[6] = xs + (xE - xs) * 2 / 3; }
+            }
             yb = (int)(t.y / 1.5f); if (yb < 0) yb = 0; if (yb > 63) yb = 63;
             vb = t.air ? (int)((t.vy + 320) / 10) : 0; if (vb < 0) vb = 0; if (vb > 63) vb = 63;
             /* bits 0..23 exact; p0 > 0, fd, p1 (up to cjK), roll (up to +-rollN), lc past 7 and rem do not fit the rest: hashed into bits 24..31 and compared on the state itself below
@@ -695,12 +754,16 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             h = ((unsigned int)key * 2654435761u) >> 19;
             for (;;) {
                 if (hgen[h] != G) {
-                    if (m < GEN) { hgen[h] = G; hkey[h] = key; hidx[h] = (short)m; cpf(&nxt[m], &t); tpar[m] = (short)s; tact[m] = (unsigned char)a; evM[m] = 0; m++; }
+                    if (m < GEN) { hgen[h] = G; hkey[h] = key; hidx[h] = (short)m; cpf(&nxt[m], &t); if (i == 0 && m < 16) { int q3; for (q3 = 0; q3 < 8; q3++) fr0[m][q3] = fq[q3]; } tpar[m] = (short)s; tact[m] = (unsigned char)a; evM[m] = 0; m++; }
                     break;
                 }
-                if (hkey[h] == key && nxt[hidx[h]].roll == t.roll && nxt[hidx[h]].p1 == t.p1 && nxt[hidx[h]].fd == t.fd && (nxt[hidx[h]].p0 > 0) == (t.p0 > 0) && nxt[hidx[h]].lc == t.lc && (t.lc == 0 || (int)(nxt[hidx[h]].rem * 0.5f) == (int)(t.rem * 0.5f))) { int j = hidx[h], wn = t.score > nxt[j].score; unsigned short lt = wn ? nxt[j].ev : t.ev, kt = wn ? t.ev : nxt[j].ev;
+                /* the same state from here on: a fork-clear path (ev 0) is kept over one through a roof-end fork whatever their scores. The plan ranks
+                   dead-branch forks before the score (report R7) and the forked branch stays credited through the kept state (evM); by score alone a
+                   caught branch's roof bonus took the clear path's slot (forkplan.f9650: the clear D@0.50 route merged into a caught state 0.5 higher, then
+                   every final state carried a dead-branch fork) */
+                if (hkey[h] == key && nxt[hidx[h]].roll == t.roll && nxt[hidx[h]].p1 == t.p1 && nxt[hidx[h]].fd == t.fd && (nxt[hidx[h]].p0 > 0) == (t.p0 > 0) && nxt[hidx[h]].lc == t.lc && (t.lc == 0 || (int)(nxt[hidx[h]].rem * 0.5f) == (int)(t.rem * 0.5f))) { int j = hidx[h], wn = (t.ev == 0) != (nxt[j].ev == 0) ? t.ev == 0 : t.score > nxt[j].score; unsigned short lt = wn ? nxt[j].ev : t.ev, kt = wn ? t.ev : nxt[j].ev;
                     if (lt && lt != kt && !evM[j]) evM[j] = lt;   /* the branch merged away lives on in the state kept (the same state from here on) */
-                    if (wn) { cpf(&nxt[j], &t); tpar[j] = (short)s; tact[j] = (unsigned char)a; } break; }
+                    if (wn) { cpf(&nxt[j], &t); tpar[j] = (short)s; tact[j] = (unsigned char)a; if (i == 0 && j < 16) { int q3; for (q3 = 0; q3 < 8; q3++) fr0[j][q3] = fq[q3]; } } break; }
                 h = (h + 1) & (HS - 1);
             }
         }
@@ -708,7 +771,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         if (m > W) {   /* keep the MAXS best by score: quickselect over indices, then compact */
             /* the roof bonus must not crowd out the routes that stay low: if the roofs end in a dead end those are the
                only ones left. The RSV best states of every lane x level (ground / roof height) cell always stay in the beam. */
-            int lo2, hi2 = m - 1, kth = W - 1, q2, nres = 0, c2, r2; unsigned char rsv[GEN]; short top[6 * RSV]; int tc[6]; SP *sp = (SP *)tpar2;
+            int lo2, hi2 = m - 1, kth = W - 1, q2, nres = 0, c2, r2; if (i == 0) fr0v = 0; unsigned char rsv[GEN]; short top[6 * RSV]; int tc[6]; SP *sp = (SP *)tpar2;
             for (c2 = 0; c2 < 6; c2++) tc[c2] = 0;
             for (q2 = 0; q2 < m; q2++) {
                 int c = nxt[q2].lane * 2 + (nxt[q2].y >= 15 ? 1 : 0), p; short *tp; rsv[q2] = 0;
@@ -736,7 +799,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     }
     hdr[0] = G;
     out[0] = 0; out[1] = alive >= N ? STEPS : alive;   /* STEPS = survives to the end of the known world */ out[2] = maxn; out[3] = 0; out[4] = 0;
-    out[30] = lcapDrop; out[31] = cutAt; out[34] = 0; out[47] = 0; out[48] = 0;
+    out[30] = lcapDrop; out[31] = cutAt; out[34] = 0; out[35] = 0; out[47] = 0; out[48] = 0;
     out[44] = out[45] = out[46] = 0; if (alive < N && !cutAt) { out[44] = dC; out[45] = dN; out[46] = dcs[0]; }
     if (alive > 0) {
         int best = 0, idx, cnt = 0, total = 0; unsigned char okP[MAXS];
@@ -767,6 +830,8 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         if (s0i >= 0 && s0i < s0n) {   /* lane is the target lane (0..2), lc the steps of the change left: x sits rem short of the target */
             const S *p = &s0[s0i]; float *of = (float *)(out + 36);
             of[0] = p->y; of[1] = p->air ? p->vy : 0; of[2] = (p->lane - 1) * 20.0f - (p->lc > 0 ? p->ldir * p->rem : 0); of[3] = p->air; of[4] = p->dive; of[5] = p->roll; of[6] = p->lane; of[7] = p->lc; out[34] = 1;
+            /* out[49..56]: y, vy, x, air after frame 1, then after frame 2 of that step (out[35] = 1: there) */
+            if (fr0v && s0i < 16) { float *o2 = (float *)(out + 49); for (k = 0; k < 8; k++) o2[k] = fr0[s0i][k]; out[35] = 1; }
         }
     }
     return out[0];

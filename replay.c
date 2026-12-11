@@ -28,7 +28,8 @@ int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slac
         if (st_pad(st, sraw, nst)) { fprintf(stderr, "%s: st has %d fields, format not known\n", name, nst); return 2; }
         if (argc > 1) st[55] = (float)atof(argv[1]);
         if (argc > 2) st[56] = (float)atof(argv[2]);
-        st[54] = 0;   /* the game's time budget (format 55): a replay searches in full, so its result does not depend on the machine */
+        if (!getenv("REPLAY_KEEP_BUDGET")) st[54] = 0;   /* the game's time budget (format 55): a replay searches in full, so its result does not depend on the machine;
+                                                            REPLAY_KEEP_BUDGET=1 keeps the logged budget (to see what the live cut changed; timing-dependent) */
         /* a fresh work buffer for every case: the planner must not depend on what the call before left in it. The jump
            curve lives at 1 MB (planner.c, cin: [0..129] the jump in progress, [130..259] the jump a press would start); snaps logged before
            either was recorded have none: cin[0] = 0 no curve, cin[130] = 0 the fitted table */

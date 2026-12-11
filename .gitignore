@@ -11,3 +11,5 @@ planner.b64
 planner_bin.ts
 dump.cs
 bot.ts.*
+__pycache__/
+tests/__pycache__/
