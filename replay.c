@@ -44,5 +44,8 @@ int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slac
         printf("\n");
     }
     printf("# cases %d  dies %d (under 10 steps: %d)  logged %d, ok/dies differs from the log in %d\n", nCase, nDie, nBoard, nKnown, nDiff);
+#ifdef PLANNER_CHECK
+    { extern int planner_check_fail; if (planner_check_fail) { fprintf(stderr, "PLANNER_CHECK: %d moves the prefilter would refuse reached the hash (planner.c prefilter out of step with the filters)\n", planner_check_fail); return 3; } }
+#endif
     return 0;
 }

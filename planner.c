@@ -6,6 +6,9 @@
    (the fixed five-step table was a step too fast there: second lane change planned too early before a gate, died). */
 #define LOFF0(c) ((c) >= nL ? 20.0f : (c) <= 0 ? 0.0f : lof[nL - (c)])
 /* Math.Round as the game's lane code has it: a half goes to the even lane (ChangeLane 0x1f4959c..0x1f496b4, CancelLaneChanging 0x1f4adf0..0x1f4ae48) */
+#ifdef PLANNER_CHECK
+int planner_check_fail;   /* test builds only: moves the prefilter would refuse that reached the hash (see "prefilter") */
+#endif
 static inline int rne(float x) { int n = (int)x; float f = x - (float)n; return f > 0.5f ? n + 1 : f < -0.5f ? n - 1 : f == 0.5f ? n + (n & 1) : f == -0.5f ? n - (n & 1) : n; }
 #define LCN(r, v) ((r) <= 0.01f ? 1 : (r) / (v) > 98 ? 99 : 1 + (int)((r) / (v) + 0.999f))   /* lc of a change that is rem short of its lane at v a step: steps left, plus the one standing in the lane with the flag still up */
 /* beam: the MAXS best states (by score) of up to GEN successors are kept per step */
@@ -432,6 +435,26 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             float vJ = 0, dvS = 0, fq[8]; int nfS = 0, cjS = 0;   /* for the frames of the first step (fq, below): the jump's speed, the dive's, the falling frames off an edge, a curve jump */
             unsigned int h; int key, yb, vb;
             if (i == 0 && a && !canAct) continue;
+            int pre = 1;   /* prefilter: the moves the legality filters below refuse, tested on cur[s] before the 48-byte copy (same tests, read-only;
+               -6.5 % planner time, outputs bit-identical). It mirrors those filters: change both together. Built with -DPLANNER_CHECK
+               (test.sh, replay.sh) it refuses nothing and counts the moves it would refuse that reach the hash (planner_check_fail) */
+            if (a) { const S *c = &cur[s]; const int o = i * 3 + c->lane; pre = 0; do {   /* a continue below leaves the do: pre stays 0 */
+              if (a <= 2) { int d = a == 1 ? -1 : 1, nl = c->lane + d;
+                if (nl < 0 || nl > 2 || !(ahead[i] > 0 || nr > 0 || coinA[i]) || (c->lc == 1 && d != -c->ldir)) continue;
+                if (c->lc > 1 && (c->ldir == 0 || d != -c->ldir || minT < 0 || c->tv * vdi < minT || c->so)) continue; }
+              else if (a == 3) { float v0 = (snk > 0 && i >= snk) ? v0n : v0s;
+                if (noJ && (c->cv || cK <= 0)) continue;
+                if (c->air && !(c->p0 > 0 && !c->jc)) continue;
+                if (avoid && coinA[i]) { } else if (c->y > 20 ? !(endA[o] || (lowA[o] & 8)) : !((lowA[o] & (1 | 64)) || (CURVEJ(v0) && (lowA[o] & 32)))) continue;
+                if (c->y > 20 && c->lc > 0 && sup[o] < 20) continue; }
+              else if (c->air) { int j3 = i + 3 < STEPS ? i + 3 : STEPS - 1;
+                if (c->dive || c->roll != 0) continue;
+                if (!((lowA[o] & 6) || (!avoid && c->y > 12 && (lowA[o] & 128)) || (c->y > 31 && (sup[o] >= 20 || sup[j3 * 3 + c->lane] >= 20)))) continue; }
+              else if (c->roll != 0 || !(lowA[o] & (c->y > 20 ? 10 : 2))) continue;
+              pre = 1; } while (0); }
+#ifndef PLANNER_CHECK
+            if (!pre) continue;
+#endif
             cp(&t, &cur[s]); if (t.sw) t.sw--; yAct = t.y; if (br) t.ev = (unsigned short)(eid * 2 + 1);   /* y as the step begins: a dive moves t.y before yPrev is taken */
             xs = (t.lane - 1) * 20.0f - (t.lc > 0 ? t.ldir * t.rem : 0);   /* x as the step begins */
             if (a == 1 || a == 2) {
@@ -750,6 +773,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             vb = t.air ? (int)((t.vy + 320) / 10) : 0; if (vb < 0) vb = 0; if (vb > 63) vb = 63;
             /* bits 0..23 exact; p0 > 0, fd, p1 (up to cjK), roll (up to +-rollN), lc past 7 and rem do not fit the rest: hashed into bits 24..31 and compared on the state itself below
                (lc exactly, rem to 2 units as y to 1.5: a cancelled or slow lane change has its own x, a merge by lc capped at 7 dropped a survivable one) */
+#ifdef PLANNER_CHECK
+            if (!pre) planner_check_fail++;
+#endif
             key = t.lane | ((t.lc > 7 ? 7 : t.lc) << 2) | ((t.lc > 0 && t.rate < 0.75f * dL) << 10) | ((t.lc > 0 && t.ldir > 0) ? 32 : 0) | (t.air << 6) | (t.dive << 7) | (yb << 12) | (vb << 18) | (t.gl << 8) | ((t.sw > 0) << 9) | (t.jc << 11)
                 | (int)((((unsigned int)(t.p0 > 0) | ((unsigned int)t.fd << 1) | ((unsigned int)t.p1 << 2) | ((unsigned int)(unsigned char)t.roll << 10) | ((unsigned int)(unsigned char)t.lc << 18) | ((unsigned int)(t.rem * 0.5f) << 26)) * 2654435761u) & 0xff000000u);
             h = ((unsigned int)key * 2654435761u) >> 19;
@@ -774,18 +800,19 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                only ones left. The RSV best states of every lane x level (ground / roof height) cell always stay in the beam. */
             int lo2, hi2 = m - 1, kth = W - 1, q2, nres = 0, c2, r2; if (i == 0) fr0v = 0; unsigned char rsv[GEN]; short top[6 * RSV]; int tc[6]; SP *sp = (SP *)tpar2;
             for (c2 = 0; c2 < 6; c2++) tc[c2] = 0;
+            float scD[GEN];
             for (q2 = 0; q2 < m; q2++) {
-                int c = nxt[q2].lane * 2 + (nxt[q2].y >= 15 ? 1 : 0), p; short *tp; rsv[q2] = 0;
+                int c = nxt[q2].lane * 2 + (nxt[q2].y >= 15 ? 1 : 0), p; short *tp; const float sq = nxt[q2].score; rsv[q2] = 0; scD[q2] = sq;
                 if (c < 0 || c > 5) continue;
                 tp = top + c * RSV; p = tc[c];
-                if (p == RSV) { if (nxt[tp[RSV - 1]].score >= nxt[q2].score) continue; p = RSV - 1; } else tc[c]++;
-                while (p > 0 && nxt[tp[p - 1]].score < nxt[q2].score) { tp[p] = tp[p - 1]; p--; }
+                if (p == RSV) { if (scD[tp[RSV - 1]] >= sq) continue; p = RSV - 1; } else tc[c]++;
+                while (p > 0 && scD[tp[p - 1]] < sq) { tp[p] = tp[p - 1]; p--; }
                 tp[p] = (short)q2;
             }
             for (c2 = 0; c2 < 6; c2++) for (r2 = 0; r2 < tc[c2]; r2++) { rsv[top[c2 * RSV + r2]] = 1; sel[nres++] = top[c2 * RSV + r2]; }
             lo2 = nres; r2 = nres;
             for (q2 = 0; q2 < m; q2++) if (!rsv[q2]) sel[r2++] = (short)q2;
-            for (q2 = 0; q2 < m; q2++) { sp[q2].sc = nxt[sel[q2]].score; sp[q2].ix = sel[q2]; }   /* the same quickselect on (score, index) pairs: no indirection */
+            for (q2 = 0; q2 < m; q2++) { sp[q2].sc = scD[sel[q2]]; sp[q2].ix = sel[q2]; }   /* the same quickselect on (score, index) pairs: no indirection */
             while (lo2 < hi2) {
                 float pv = sp[(lo2 + hi2) >> 1].sc; int a2 = lo2, b2 = hi2;
                 while (a2 <= b2) { while (sp[a2].sc > pv) a2++; while (sp[b2].sc < pv) b2--; if (a2 <= b2) { SP tt = sp[a2]; sp[a2] = sp[b2]; sp[b2] = tt; a2++; b2--; } }

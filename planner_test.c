@@ -485,5 +485,8 @@ int main() {
     { int bad = zigzags(); if (bad) { printf("%d zigzag scenario(s) FAILED\n", bad); return 1; } }
     { int bad = ehits(); if (bad) { printf("%d EntityHitThisMove scenario(s) FAILED\n", bad); return 1; } }
     { int bad = forks(); if (bad) { printf("%d roof-end fork scenario(s) FAILED\n", bad); return 1; } }
+#ifdef PLANNER_CHECK
+    { extern int planner_check_fail; if (planner_check_fail) { printf("PLANNER_CHECK: %d moves the prefilter would refuse reached the hash FAILED\n", planner_check_fail); return 1; } printf("prefilter in step with the filters: ok\n"); }
+#endif
     return 0;
 }

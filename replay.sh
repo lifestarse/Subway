@@ -14,7 +14,7 @@ set -e
 log=; if [ -n "$1" ] && [ "$1" != --update ]; then log=$(realpath "$1"); fi   # before the cd: a relative path is the caller's
 cd "$(dirname "$0")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-gcc -Wall -O2 -o "$tmp/replay" planner.c replay.c
+gcc -Wall -O2 -DPLANNER_CHECK -o "$tmp/replay" planner.c replay.c   # PLANNER_CHECK: the prefilter is checked against the filters (exit 3 if out of step)
 if [ -n "$log" ]; then
     python3 -I tests/snaps.py cases "$log" > "$tmp/cases.txt"
     "$tmp/replay" < "$tmp/cases.txt" > "$tmp/out.txt"; tail -n 1 "$tmp/out.txt"

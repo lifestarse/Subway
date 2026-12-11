@@ -2,7 +2,7 @@
 # Offline planner scenarios (no phone needed).
 set -e
 cd "$(dirname "$0")"
-gcc -Wall -O2 -o /tmp/planner_test planner.c planner_test.c
+gcc -Wall -O2 -DPLANNER_CHECK -o /tmp/planner_test planner.c planner_test.c
 /tmp/planner_test
 # The world-reading layer (sense.c): logic and table-overflow checks against a fake game, then bot.ts's own code
 # (tests/sense_ref.js) on the same 2000-frame world, compared frame by frame with sense.c
