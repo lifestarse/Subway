@@ -145,7 +145,11 @@ static inline int zStep(float d, float ab, const float *ex) { int j = (int)(d / 
     if (j > STEPS) { if (ab * STEPS + ex[STEPS] <= d) return j; j = STEPS; }
     while (j > 0 && ab * j + ex[j] > d) j--;
     return j; }
-static int plan1(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H, unsigned long long dline) {
+#ifndef BARE_ROOF
+#define BARE_ROOF 1   /* the bare mode keeps the roof bonus: without it one recorded state (live1 forkplan.f23209) plans through a roof-end fork whose other branch dies */
+#endif
+/* na: the moves tried, 5 = all, 1 = none (the passive run of the bare mode, plan()) */
+static inline __attribute__((always_inline)) int plan1x(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H, unsigned long long dline, const int na) {
     int *out = (int *)work;                 /* result: first 256 bytes of the work buffer (8 arguments: all in registers) */
     int *hdr = (int *)(work + 256);         /* no static data: everything lives in the caller's work buffer */
     S *cur = (S *)(work + 272), *nxt = cur + GEN, *tmp;
@@ -189,7 +193,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     int cjK = (int)cin[130]; const float *cjY = cin + 131, *cjV = cin + 195;
     int hiOK = st[3] > 40.0f;
     float minT = st[21];   /* forward travel a lane change needs before it can be turned back (the game's MinimumTravelBeforeAllowingLaneChange); negative = never */
-    int avoid = st[20] > 1.5f ? 2 : st[20] > 0.5f;   /* 2: every pickup costs heavily instead (the fallback when no route is free of them) */   /* st[20]: the mode in which picking up a coin, power-up or token counts as a crash */
+    const int bare = st[73] > 0.5f;   /* format 74: survival only (see below, "bare") */
+    const float roofB = bare && !BARE_ROOF ? 0.0f : 0.6f;
+    int avoid = bare ? 0 : st[20] > 1.5f ? 2 : st[20] > 0.5f;   /* 2: every pickup costs heavily instead (the fallback when no route is free of them) */   /* st[20]: the mode in which picking up a coin, power-up or token counts as a crash */
     float v = st[8], g = st[9], v0s = st[10], dt = st[12], diveV = st[13], diveB = st[36] > 0 ? st[36] : st[13];   /* diveV: DiveSpeed now (fast after a flight or a pogo jump), diveB: the config's, all that is left after a touchdown (UpdateMovement 0x1f4a13c..0x1f4a144: SetFastDive(false)) */
     /* st[18]: steps the super sneakers still last (0 = not known / not worn), st[19]: the normal take-off speed. A jump
        planned for after they run out is a normal jump (jumped onto a roof counting on a second high jump, the sneakers
@@ -309,6 +315,9 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         for (i = ilo; i <= ihi; i++) { if (lcnt[i] < LCAP) list[i * LCAP + lcnt[i]++] = (short)b; else lcapDrop++; }   /* a full list hides the box in that step: counted for the bot's log */
     }
     { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += lcnt[i]; if (i + 17 < STEPS) acc -= lcnt[i + 17]; ahead[i] = (short)acc; } }
+    /* bare (st[73]): no goals. No item of cn is read, so coins, power-ups and tokens score nothing and open no move (coinA, lowA bits 64 / 128), and the
+       no-pickups mode (st[20]) is off. What is left ranks survivors by forks, stumbles, marked steps, the costs of the moves and the roof bonus (BARE_ROOF) */
+    if (bare) nc = 0;
     for (k = 0; k < nc; k++) {
         /* on a moving train (report W1) the item comes towards us: MovingTrain::Update 0x1f57c64 puts _pickups at _pickupOffset + forward * _speed * (train z -
            body z), so it meets the runner after dz / (1 + _speed) of the runner's own travel, whatever the speed does meanwhile */
@@ -430,7 +439,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             r->land = (unsigned char)((q[3] >= 20 && q[3] <= 30 && q[5] - q[4] > 20) || (hiOK && HROOF(q))); r->roof = (unsigned char)(q[3] >= 20);
             nbr++; }
           nB = nbr; }
-        for (s = 0; s < n; s++) for (a = 0; a < 5; a++) for (br = 0, frk = 0; br <= frk; br++) {
+        for (s = 0; s < n; s++) for (a = 0; a < na; a++) for (br = 0, frk = 0; br <= frk; br++) {
             S t; float cost = 0, xa, xb, xmin, xmax, lx, yPrev, yRaw, Sf, lo, hi, rr = 0; int sl, dead = 0, wasAir, edgeJ = 0, jl = 0, dl = 0, sHit = 0, lcB = 0, dk = 0, stum = 0, eff = 0, canc = 0, prs = 0, pz, flp = 0; float xcan = 0, xs, remP, yAct, cvY = 0, cvV = 0; int cvOn; const float h3 = dt / 3;
             float vJ = 0, dvS = 0, fq[8]; int nfS = 0, cjS = 0;   /* for the frames of the first step (fq, below): the jump's speed, the dive's, the falling frames off an edge, a curve jump */
             unsigned int h; int key, yb, vb;
@@ -738,7 +747,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
                 for (kk = 0; kk < npw; kk++) if (pwS[kk] == i && PICK(pwY[kk], pwX[kk], pwHY[kk], pwHX[kk])) dead = 1;
                 if (dead) { dC |= DK_PICK; dN++; if (s < MAXS) dcs[s] |= DK_PICK; continue; } }
             if (sHit) { t.score -= 6.0f; if (t.sh < 250) t.sh++; }
-            t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? 0.6f : 0.0f);
+            t.score += 1.0f - cost + ((t.y > 25 && (!t.air || (t.y > 29 && (sup[i * 3 + sl] >= 20 || sup[(i + 8 < STEPS ? i + 8 : STEPS - 1) * 3 + sl] >= 20)))) ? roofB : 0.0f);
             if (stF[i] & 4) for (kk = 0; kk < npw; kk++) if (pwS[kk] == i && PICK(pwY[kk], pwX[kk], pwHY[kk], pwHX[kk])) t.score += avoid ? -60.0f : pwW[kk];
             if (stF[i] & 1)
               for (kk = 0; kk < 3; kk++) { int ci = i * 3 + kk; if (cLo[ci] && PICK(cY[ci], cX[ci], chy, chx)) t.score += (avoid ? -20.0f : 1.5f) * cLo[ci]   /* a line of coins (0.7 a step) outweighs the roof bonus (0.6 a step): the goal is coins */; }
@@ -799,13 +808,14 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             /* the roof bonus must not crowd out the routes that stay low: if the roofs end in a dead end those are the
                only ones left. The RSV best states of every lane x level (ground / roof height) cell always stay in the beam. */
             int lo2, hi2 = m - 1, kth = W - 1, q2, nres = 0, c2, r2; if (i == 0) fr0v = 0; unsigned char rsv[GEN]; short top[6 * RSV]; int tc[6]; SP *sp = (SP *)tpar2;
+            const int rsvN = W >= 6 * RSV ? RSV : W >= 24 ? W / 12 : 1;   /* a beam narrower than the reserve (the bare mode's narrow pass): the reserve shrinks with it */
             for (c2 = 0; c2 < 6; c2++) tc[c2] = 0;
             float scD[GEN];
             for (q2 = 0; q2 < m; q2++) {
                 int c = nxt[q2].lane * 2 + (nxt[q2].y >= 15 ? 1 : 0), p; short *tp; const float sq = nxt[q2].score; rsv[q2] = 0; scD[q2] = sq;
                 if (c < 0 || c > 5) continue;
                 tp = top + c * RSV; p = tc[c];
-                if (p == RSV) { if (scD[tp[RSV - 1]] >= sq) continue; p = RSV - 1; } else tc[c]++;
+                if (p == rsvN) { if (scD[tp[rsvN - 1]] >= sq) continue; p = rsvN - 1; } else tc[c]++;
                 while (p > 0 && scD[tp[p - 1]] < sq) { tp[p] = tp[p - 1]; p--; }
                 tp[p] = (short)q2;
             }
@@ -830,7 +840,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     out[30] = lcapDrop; out[31] = cutAt; out[34] = 0; out[35] = 0; out[47] = 0; out[48] = 0;
     out[44] = out[45] = out[46] = 0; if (alive < N && !cutAt) { out[44] = dC; out[45] = dN; out[46] = dcs[0]; }
     if (alive > 0) {
-        int best = 0, idx, cnt = 0, total = 0; unsigned char okP[MAXS];
+        int best = 0, idx, cnt = 0, total = 0; unsigned char okP[MAXS]; okP[0] = 0;   /* n >= 1 whenever alive > 0; set here too for the W = 1 instance (gcc -Wmaybe-uninitialized) */
         /* a plan through a roof-end fork only if the other branch also lives to the end: some final state's path carries its tag (report R7).
            okP: the forks on the path whose other branch died (0 = clear); the tag of the last fork rides on every state after it, so a fork counts once */
         for (s = 0; s < n; s++) okP[s] = 0;
@@ -865,10 +875,20 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
     return out[0];
 }
 
+static int plan1(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H, unsigned long long dline) {
+    return plan1x(bx, nb, rp, nr, cn, nc, st, work, W, H, dline, 5);
+}
+static int plan0(const float *bx, int nb, const float *rp, int nr, const float *st, char *work, int H) {
+    return plan1x(bx, nb, rp, nr, bx, 0, st, work, 1, H, 0ull, 1);
+}
+
 /* Two passes. The quick one (beam of 80, 5 s ahead) answers almost every call: measured on 2048 recorded states it picks the
    same first action as the full search in 99.6 % of them. When it finds no way to live through its horizon the full search
    (whole beam, the whole known world) runs, so a way out that only the wide beam finds is not lost. The search took 9-20 ms in
    the game, which made the game drop a frame per plan and run a third further per step than the model assumes (died). */
+#ifndef BARE_W
+#define BARE_W 16   /* the bare mode's narrow pass (plan()); 0 = none */
+#endif
 #ifndef QW
 #define QW 80
 #endif
@@ -882,6 +902,18 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
     int *out = (int *)work, *hdr = (int *)(work + 256), q[64], qh2, qh3, i, a, cut;
     unsigned long long t0 = tick_now(), hz = tick_hz(), dline = 0;
     if (hz && st[54] > 0.0001f) dline = t0 + (unsigned long long)(st[54] * 0.001f * (float)hz);
+    /* bare (st[73]): with no goals a run that presses nothing and lives through the quick horizon with no stumble and no marked step is a plan no
+       search improves on in what the plan ranks first (forks, stumbles, marked steps): one state a step instead of the beam. out[32] = 0 */
+    if (st[73] > 0.5f) {
+        a = plan0(bx, nb, rp, nr, st, work, QH);
+        if (out[1] >= STEPS && out[47] == 0 && out[48] == 0 && hdr[3] == 0 && !out[31]) { out[32] = 0; out[33] = hz ? (int)((tick_now() - t0) * 1000000ull / hz) : -1; return a; }
+        /* then a narrow beam: with nothing to collect any clean way through the horizon (no fork, stumble or marked step) is an answer, the best one
+           is not needed. Only where the narrow beam finds none do the two passes below run. out[32] = 0 as well (out[2] tells: 1 state = the passive run) */
+        if (BARE_W > 0) {
+            a = plan1(bx, nb, rp, nr, cn, nc, st, work, BARE_W, QH, dline);
+            if (out[1] >= STEPS && out[47] == 0 && out[48] == 0 && hdr[3] == 0 && !out[31]) { out[32] = 0; out[33] = hz ? (int)((tick_now() - t0) * 1000000ull / hz) : -1; return a; }
+        }
+    }
     a = plan1(bx, nb, rp, nr, cn, nc, st, work, QW, QH, dline);
     /* a quick answer that lives only through a stumble, or only through a roof-end fork whose other branch dies (out[48], report R7), is not
        taken as it is: the full search may find a clean way the narrow beam dropped */

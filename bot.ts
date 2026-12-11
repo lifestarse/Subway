@@ -56,7 +56,7 @@ Il2Cpp.perform(() => {
     let cm: any = null, how = "";
     const SIG: any = ["pointer", "int", "pointer", "int", "pointer", "int", "pointer", "pointer"];
     let planFn: any = null;
-    const ST_N = 73;   // floats in st: tests/st_format.h ST_MAX (the layout and its version are there)
+    const ST_N = 74;   // floats in st: tests/st_format.h ST_MAX (the layout and its version are there)
     const selfTest = (fn: any) => {   // one blocker 300 ahead: must survive the full 10 s
         const b = Memory.alloc(64), s = Memory.alloc(ST_N * 4), w = Memory.alloc(2 << 20), sv = new Float32Array(ST_N);   // st in full length: the planner reads every field of the format
         b.writeByteArray(new Float32Array([-9.4, 9.4, -0.4, 11.6, 300, 302, 0, 0]).buffer as ArrayBuffer);
@@ -87,9 +87,10 @@ Il2Cpp.perform(() => {
         return K; };
     const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * CNS * 4), stMem = Memory.alloc(ST_N * 4), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
     const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
+    const BARE = ["BARE=0"].join("").charCodeAt(5) === 49;   // play.py --bare swaps this literal: survival only. The planner gets st[73] = 1 and no cn, coins and power-ups are not read at all (no coinstat / cmiss / flyover / pw), a flight keeps its lane
     const SENSE_MODE = ["SENSE_MODE=1"].join("").charCodeAt(11) - 48;   // the world-reading layer: 0 JS, 1 sense.so, 2 sense.so with the JS layer as a checked shadow (play.py --sense-mode=N swaps the literal)
     const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * CNS), stF = new Float32Array(ST_N);   // st: the layout and its version are in tests/st_format.h (ST_MAX)
-    send({ kind: "planner", how });
+    send({ kind: "planner", how, bare: BARE || undefined });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
     type Ent = { n: string, L: number, ramp: boolean, skip: boolean, f: number, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, zero: boolean, go: Il2Cpp.Object };
@@ -1060,7 +1061,7 @@ Il2Cpp.perform(() => {
                 prevAlive = 200; cutRun = 0; if (frame > flyHold) tgt = chgF && tlF >= -1 && tlF <= 1 ? tlF : Math.max(-1, Math.min(1, Math.round(px / 20)));
                 prevGrounded = false; lastTickF = -9;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
-                if (coinTick++ % 4 === 0) coinsNow(pz, 700);
+                if (!BARE && coinTick++ % 4 === 0) coinsNow(pz, 700);   // bare: no coins read, the search below finds nothing to turn for
                 // forward speed: the flight speed in a flight (jetpack 2 x ForwardSpeedTarget, headstart 400/550/700), the run speed on the roof
                 const vzF = vzNow > 1 ? vzNow : dzTick / dtfLast;
                 // a lane change up here is as long as GetLaneChangeDuration (0x1f4922c: abilities' LaneChangeDuration / max(1, Velocity.z / MinSpeed))
@@ -1211,7 +1212,7 @@ Il2Cpp.perform(() => {
             const range = Math.min(2600, speed * stepDt * 200 + 60);   // the planner's horizon (200 steps) and some
             stage = "sense"; senseNow(pz, range); stage = "coins";
             const tA = Date.now();
-            if (coinTick++ % 6 === 0) coinsNow(pz, Math.min(range, 1200));
+            if (!BARE && coinTick++ % 6 === 0) coinsNow(pz, Math.min(range, 1200));
             const tB = Date.now();
             nc = 0;
             // every coin we pass: was the runner where the coin was? Summed up twice a minute, with a sample of the misses
@@ -1232,7 +1233,7 @@ Il2Cpp.perform(() => {
                 const ev = p.n === "Pogostick" ? frame >= cjLaunchF && frame - cjLaunchF <= 10 : p.n === "SuperSneakers" ? frame >= sneakOnAt && frame - sneakOnAt <= 10 : p.n === "Jetpack" ? k === flyPwGot : false;
                 if (k === flyPwGot) flyPwGot = "";
                 send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), hy: r1(p.hy), mt: p.m ? f4(p.m.s) : 0, own: p.l === pl, geo, ev, got: geo || ev }); delete SJmain.pwTrack[k]; } }
-            nc = cnNow(pz);   // cn for the planner (cnF, cnMem)
+            nc = BARE ? 0 : cnNow(pz);   // cn for the planner (cnF, cnMem)
             // runner state for the simulation
             if (!changing || Math.abs(px - tgt * 20) > 21) tgt = cur;
             // the game's own target lane (LaneStateInfo: int at motor+0x11c, lane units): after a side or corner hit the game turns the
@@ -1329,7 +1330,7 @@ Il2Cpp.perform(() => {
                     cinF[130] = curveSteps(C, H, T, 0, H, 0, 0, 0, grav, dtf, 1, cinF, 131, 195);
                 } catch (e) { lerr("jumpCurve", "no table of the curve jump, the planner's fitted one is used: " + e); } }
             cinMem.writeByteArray(cinF.buffer as ArrayBuffer);
-            stF[20] = NOPICK ? 1 : 0;
+            stF[20] = NOPICK && !BARE ? 1 : 0;
             // turning a lane change back: allowed by the game after config.MinimumTravelBeforeAllowingLaneChange of forward travel (motor+0x118 counts it)
             if (minTravel === -2) { minTravel = -1; try { const v = motor.handle.add(0xa8).readPointer().add(0x44).readFloat(); if (v >= 0 && v < 500) minTravel = v; } catch (e) { } send({ kind: "mintravel", v: minTravel }); }
             stF[23] = SJmain.coinHalfW > 0 ? SJmain.coinHalfW + (live.capR > 0 ? live.capR : 2.0) + 0.7 : 0;   // coin collider half-width + runner radius (the capsule's, 2.0 if not read) + margin
@@ -1385,6 +1386,7 @@ Il2Cpp.perform(() => {
                     if (k >= 0) stF[70] = k + 1; else stF[71] += 4;
                     if (fresh) send({ kind: "ehit", f: frame, p: p.toString(), ent: ehNm, box: k, bx: k >= 0 ? Array.from(bxF.subarray(k * 8, k * 8 + 6)).map(r1) : null, x: r1(px), lane: [chgG, tlG, f4(srcG)] }); } }
             catch (e) { stF[70] = stF[71] = 0; lerr("EntityHitThisMove", e); }
+            stF[73] = BARE ? 1 : 0;   // format 74: the plan has no goals
             stF[72] = live.magOn ? 1 : 0;   // the magnet collects the coins anyway: the planner gives them no worth (power-ups and tokens keep theirs)
             stF[66] = CNS; stF[67] = live.collH || 0;   // the pickup ray: half the abilities' ColliderHeight (PickupDetector.GetRaycastOutOffset 0x25c41e8; 0 = not read: the config's 9)
             // ---- the board as a way out (report 4.6): "" = the game would give one now. From the game's Power objects; when those are not
@@ -1412,7 +1414,7 @@ Il2Cpp.perform(() => {
             { const sn: any = { f: frame, st: Array.from(stF), bx: Array.from(bxF.subarray(0, nb * 8)).map(r1), rp: rpR, cn: Array.from(cnF.subarray(0, nc * CNS)).map((x, k) => k % CNS === 4 ? f4(x) : r1(x)) }; if (cinF[0] > 0 || cinF[130] > 0) sn.cin = Array.from(cinF.subarray(0, cinF[130] > 0 ? 260 : 130)); snaps.push(sn); if (snaps.length > 14) snaps.shift(); }   /* cin: the jump curves the planner got (the one in progress, [130..] the one a press would start); without it an offline replay (replay.sh) of a curve jump plans a plain one */
             let a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number;
             // no-pickups mode: a pickup counts as a crash only while a route without one exists. When every such route ends, plan again with pickups as a heavy cost instead: a real crash is worse than a coin, but the fewest pickups still win
-            if (NOPICK && outMem.add(4).readS32() < 60) {   /* under 3 s: a pickup that only becomes unavoidable further out is left for later plans */ const a1 = outMem.add(4).readS32(); stF[20] = 2; stMem.writeByteArray(stF.buffer as ArrayBuffer); a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number; noPickFall++; if (noPickFall % 20 === 1) { const cs: string[] = []; for (let k = 0; k < nc && cs.length < 12; k++) { const o = k * CNS; if (cnF[o + 2] < stepDt * speed * (a1 + 3)) cs.push(cnF[o] + ":" + r1(cnF[o + 3]) + "/" + r1(cnF[o + 1]) + "/" + r1(cnF[o + 2]) + (cnF[o + 4] ? "~" + f4(cnF[o + 4]) : "")); } send({ kind: "nopickfall", f: frame, n: noPickFall, strictAlive: a1, x: r1(px), y: r1(py), st: state, coins: cs }); } }
+            if (NOPICK && !BARE && outMem.add(4).readS32() < 60) {   /* under 3 s: a pickup that only becomes unavoidable further out is left for later plans */ const a1 = outMem.add(4).readS32(); stF[20] = 2; stMem.writeByteArray(stF.buffer as ArrayBuffer); a = planFn(bxMem, nb, rpMem, nr, cnMem, nc, stMem, work) as number; noPickFall++; if (noPickFall % 20 === 1) { const cs: string[] = []; for (let k = 0; k < nc && cs.length < 12; k++) { const o = k * CNS; if (cnF[o + 2] < stepDt * speed * (a1 + 3)) cs.push(cnF[o] + ":" + r1(cnF[o + 3]) + "/" + r1(cnF[o + 1]) + "/" + r1(cnF[o + 2]) + (cnF[o + 4] ? "~" + f4(cnF[o + 4]) : "")); } send({ kind: "nopickfall", f: frame, n: noPickFall, strictAlive: a1, x: r1(px), y: r1(py), st: state, coins: cs }); } }
             // steps of the chosen plan that have no safety step before an obstacle (0 = the plan keeps its slack everywhere)
             const tight = outMem.add(268).readS32(); let mode = tight > 0 ? " T" + tight : "";
             const tC = Date.now(); msS += tSense; msC += tB - tA; msP += tC - tB;
@@ -1427,7 +1429,7 @@ Il2Cpp.perform(() => {
             const lowerBound = cutRun > 0 && cutRun <= 3;
             if (lcapD > 0) ovfG("LCAP", { drop: lcapD, nb });
             planF = frame; planFc = forced; if (passes >= 2 || tC - tB >= 12) slowPend = { kind: "slowplan", f: frame, ms: tC - tB, us: usP, passes, cut, alive: outMem.add(4).readS32(), budget: r1(stF[54]), nb };   // logged next frame with that frame's time
-            mode += (cut ? " CUT@" + cut + (passes === 3 ? "q" : "") : passes >= 2 ? " FULL" + (passes === 4 ? "q" : "") : "") + (obs ? " OBS:" + obs : "") + (forced ? " F:" + forced : "") + driftS;
+            mode += (cut ? " CUT@" + cut + (passes === 3 ? "q" : "") : passes >= 2 ? " FULL" + (passes === 4 ? "q" : "") : passes === 0 ? " P0" : "") + (obs ? " OBS:" + obs : "") + (forced ? " F:" + forced : "") + driftS;
             stage = "after";
             alive = outMem.add(4).readS32();
             const np = outMem.add(12).readS32();

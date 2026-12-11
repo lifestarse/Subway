@@ -433,7 +433,17 @@ int main() {
       printf("magnet: coins worth nothing        act=%c score=%.1f  %s\n", AN[a[0]], a[4] / 10.0, ok ? "ok" : "FAIL");
       p = padN(sm, 24); memset(work, 0, 2 << 20); plan(b, 1, 0, 0, cn, 21, p, work);
       printf("magnet off: same coins             act=%c score=%.1f  %s\n", AN[out[0]], out[4] / 10.0, out[4] > a[4] ? "ok" : "FAIL");
-      if (!ok || !(out[4] > a[4])) { printf("magnet check FAILED\n"); return 1; } }
+      if (!ok || !(out[4] > a[4])) { printf("magnet check FAILED\n"); return 1; }
+      /* bare (st[73], format 74): no goals. The same coins and power-up on an open track: nothing is pressed and the passive run answers (out[32] 0);
+         with the train in our lane a beam runs (out[2] > 1) and its plan is the one with no cn at all */
+      { int ok2;
+        p = padN(sm, 24); p[73] = 1; memset(work, 0, 2 << 20); plan(b, 0, 0, 0, cn, 21, p, work); ok = out[0] == 0 && out[3] == 0 && out[32] == 0 && out[1] >= 200;
+        printf("bare: nothing to do, coins around   act=%c presses=%d passes=%d  %s\n", AN[out[0]], out[3], out[32], ok ? "ok" : "FAIL");
+        p = padN(sm, 24); p[73] = 1; memset(work, 0, 2 << 20); plan(b, 1, 0, 0, cn, 21, p, work); n = 5 + 2 * out[3]; for (i = 0; i < n && i < 64; i++) a[i] = out[i];
+        ok2 = out[2] > 1 && out[3] >= 1 && out[1] >= 200;
+        p = padN(sm, 24); p[73] = 1; memset(work, 0, 2 << 20); plan(b, 1, 0, 0, 0, 0, p, work); for (i = 0; i < n && i < 64; i++) if (a[i] != out[i]) ok2 = 0;
+        printf("bare: a train ahead, coins around   act=%c presses=%d passes=%d score=%.1f  %s\n", AN[a[0]], a[3], out[32], a[4] / 10.0, ok2 ? "ok" : "FAIL");
+        if (!ok || !ok2) { printf("bare check FAILED\n"); return 1; } } }
     /* lane lc ldir y vy air dive roll speed grav v0 canAct dt */
     float st[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
     { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 300, 302, 0, 0}; run("jump blocker @300", b, 1, 0, 0, st); }

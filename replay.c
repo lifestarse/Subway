@@ -10,7 +10,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
 #define STEPS 200
 static const char *AN = ".LRUD";
 static int rd(float *v, int n) { int i; for (i = 0; i < n; i++) if (scanf("%f", &v[i]) != 1) return -1; return 0; }
-int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slack) and st[56] (frame margin) forced on every case, to see what the margins change */
+int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slack) and st[56] (frame margin) forced on every case, to see what the margins change ("-" = as logged); a third: st[73] (bare) */
     char *work = malloc(2 << 20), name[256], line[256]; int nCase = 0, nDie = 0, nBoard = 0, nKnown = 0, nDiff = 0;
     /* sized to the bot's own limits (bot.ts: MAXB 700 boxes, MAXR 24 ramps, MAXC 500 coins of up to 16 floats) with room to spare */
     enum { NB = 1024, NR = 64, NC = 1024 };
@@ -26,8 +26,9 @@ int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slac
             fprintf(stderr, "skipped %s: st %d boxes %d ramps %d coins %d curve %d outside the limits\n", name, nst, nb, nr, nc, ncin); continue; }
         if (rd(bx, nb * 8) || rd(rp, nr * 4) || rd(cn, nc * cs) || rd(cin, ncin)) { fprintf(stderr, "bad case %s\n", name); return 2; }
         if (st_pad(st, sraw, nst)) { fprintf(stderr, "%s: st has %d fields, format not known\n", name, nst); return 2; }
-        if (argc > 1) st[55] = (float)atof(argv[1]);
-        if (argc > 2) st[56] = (float)atof(argv[2]);
+        if (argc > 1 && argv[1][0] != '-') st[55] = (float)atof(argv[1]);
+        if (argc > 2 && argv[2][0] != '-') st[56] = (float)atof(argv[2]);
+        if (argc > 3) st[73] = (float)atof(argv[3]);
         if (!getenv("REPLAY_KEEP_BUDGET")) st[54] = 0;   /* the game's time budget (format 55): a replay searches in full, so its result does not depend on the machine;
                                                             REPLAY_KEEP_BUDGET=1 keeps the logged budget (to see what the live cut changed; timing-dependent) */
         /* a fresh work buffer for every case: the planner must not depend on what the call before left in it. The jump
