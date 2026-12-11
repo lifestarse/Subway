@@ -9,6 +9,8 @@ frida-server
 planner.so
 planner.b64
 planner_bin.ts
+sense.so
+sense.b64
 dump.cs
 bot.ts.*
 __pycache__/

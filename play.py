@@ -1,6 +1,6 @@
 #!/root/subway-bot/venv/bin/python
 """Runs the Subway Surfers bot: attaches to the running game, logs to bot.jsonl, restarts the run after each death.
-usage: play.py [seconds=0 (forever)] [--no-restart] [--once]
+usage: play.py [seconds=0 (forever)] [--no-restart] [--once] [--no-pickups] [--sense-mode=0|1|2]
 --once: start one run, stop at its first death (for analysing each game over before the next run).
 When the planner sees no way out the bot calls the hoverboard: that crash is logged as a death (boarddeath), the run goes on."""
 import frida, sys, time, json, subprocess
@@ -16,6 +16,8 @@ pid = next(p.pid for p in dev.enumerate_processes() if "subway" in p.name.lower(
 s = dev.attach(pid)
 src = open(D + "bot.js").read()
 if "--no-pickups" in sys.argv: assert '"NOPICK=0"' in src; src = src.replace('"NOPICK=0"', '"NOPICK=1"')   # mode: a coin, power-up or token counts as a crash
+for a in sys.argv:   # --sense-mode=0|1|2: the world-reading layer (bot.ts SENSE_MODE): 0 JS, 1 sense.so, 2 sense.so checked against JS (default 1)
+    if a.startswith("--sense-mode="): m = a.split("=", 1)[1]; assert m in ("0", "1", "2") and '"SENSE_MODE=1"' in src; src = src.replace('"SENSE_MODE=1"', '"SENSE_MODE=%s"' % m)
 sc = s.create_script(src)
 f = open(D + "bot.jsonl", "w")
 st = {"last_tick": time.time(), "death": 0, "runs": 0, "best": 0, "z": 0}

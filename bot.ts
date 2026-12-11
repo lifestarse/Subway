@@ -20,7 +20,7 @@ const lnNoopAt = (chg: number, tl: number, src: number, x: number, d: number) =>
 // layer 10 = solid obstacles; layer 13 = trigger volumes, of which only bushes matter (they trip the runner)
 // layer 21 = tunnel roofs (only a problem when a power-up throws us high into the air)
 const OBST_MASK = (1 << 10) | (1 << 13) | (1 << 21);
-import { PLANNER_SO, PLANNER_C } from "./planner_bin";
+import { PLANNER_SO, PLANNER_C, SENSE_SO } from "./planner_bin";
 
 // Decisions come from planner.c: a physics simulation of the runner that searches the action sequences
 // (left / right / jump / roll-dive) over the next 10 seconds and returns the one that survives, prefers train
@@ -86,240 +86,278 @@ Il2Cpp.perform(() => {
             out[oY + i] = y; out[oV + i] = vy; K = i + 1; if (over) break; }
         return K; };
     const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * CNS * 4), stMem = Memory.alloc(ST_N * 4), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
-    const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2, cextN = 0, coinHalfW = 0;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
+    const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
+    const SENSE_MODE = ["SENSE_MODE=1"].join("").charCodeAt(11) - 48;   // the world-reading layer: 0 JS, 1 sense.so, 2 sense.so with the JS layer as a checked shadow (play.py --sense-mode=N swaps the literal)
     const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * CNS), stF = new Float32Array(ST_N);   // st: the layout and its version are in tests/st_format.h (ST_MAX)
     send({ kind: "planner", how });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
     type Ent = { n: string, L: number, ramp: boolean, skip: boolean, f: number, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, zero: boolean, go: Il2Cpp.Object };
-    const cache: { [k: string]: Ent } = {};
-    const seen13: any = {};
     let frame = 0, nb = 0, nr = 0, nc = 0, maxAhead = 0;
     const bxGo: string[][] = [];   // per box in bxF: the GameObjects of its colliders (a merged platform has several), to find the box of EntityHitThisMove (st[70])
     const ARRN = 1500, arr = Il2Cpp.array<Il2Cpp.Object>(ColliderK, ARRN);
     // overflow guards (report 4.9): a full query array, MAXB boxes, the planner's full step lists (LCAP), MAXC coins. Each is logged
     // with a running count, at most every 300 frames per kind
     const ovfS: any = {};
-    const ovf = (what: string, info: any) => { const s = ovfS[what] || (ovfS[what] = { n: 0, at: -9999 }); s.n++; if (frame - s.at >= 300 || frame < s.at) { s.at = frame; info.kind = "ovf"; info.what = what; info.f = frame; info.n = s.n; send(info); } };
+    const ovfG = (what: string, info: any) => { const s = ovfS[what] || (ovfS[what] = { n: 0, at: -9999 }); s.n++; if (frame - s.at >= 300 || frame < s.at) { s.at = frame; info.kind = "ovf"; info.what = what; info.f = frame; info.n = s.n; send(info); } };
     // The array lives on the game's managed heap but is referenced only from this script, which the game's garbage
     // collector cannot see: unpinned, it is freed after a while and every OverlapBox then writes collider pointers into
     // whatever object took its place (game crashes minutes later, in unrelated game code). A pinned GC handle keeps it alive.
     const arrPin: number = Il2Cpp.exports.gcHandleNew(arr as any, 1) as number;
-    function readBounds(c: Il2Cpp.Object, e: Ent) {
-        const bd: any = c.method("get_bounds").invoke();
-        const ce: any = bd.field("m_Center").value, ex: any = bd.field("m_Extents").value;
-        const x = ce.field("x").value as number, y = ce.field("y").value as number, z = ce.field("z").value as number;
-        const hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number;
-        e.x0 = x - hx; e.x1 = x + hx; e.y0 = y - hy; e.y1 = y + hy; e.z0 = z - hz; e.z1 = z + hz; e.zero = hx === 0 && hz === 0; e.f = frame;
-    }
-    function entOf(c: Il2Cpp.Object): Ent {
-        const key = c.handle.toString();
-        let e = cache[key];
-        if (!e) {
-            const go = c.method("get_gameObject").invoke() as Il2Cpp.Object;
-            const name = (go.method("get_name").invoke() as Il2Cpp.String).content || "";
-            const par = (go.method("get_transform").invoke() as Il2Cpp.Object).method("get_parent").invoke() as Il2Cpp.Object;
-            const pn = par.isNull() ? "" : ((par.method("get_name").invoke() as Il2Cpp.String).content || "");
-            const L = go.method("get_layer").invoke() as number;
-            e = cache[key] = { n: pn + "/" + name, L, ramp: pn === "Rigidbody" || /Ramp/i.test(name), /* no box is carried forward: 32 "Train_Moving" colliders tracked from 880 ahead until behind us never changed bounds or transform in world space (report W6). One that does move between two reads is logged (bmove) */ skip: L === 13 && !/bush|powerbox/i.test(pn + "/" + name), f: -1, x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0, zero: false, go };
-            // layer 13: what trips the runner is a StumbleTrigger on the object or above it (Trigger_OnCharacterEnter 0x1f5b394), the name is the
-            // bot's stand-in (report W4). Whether the two agree is not known from the dump (no bush or powerbox met in the audited run), so the
-            // component is looked up once per name and logged next to the name's verdict; the name still decides
-            if (L === 13 && !seen13[e.n]) { seen13[e.n] = 1; let trig = -1;
-                try { trig = (go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.StumbleTrigger").type.object) as Il2Cpp.Object).isNull() ? 0 : 1; } catch (e2) { lerr("StumbleTrigger", e2); }
-                send({ kind: "l13", n: e.n, skip: e.skip, trig, differs: trig >= 0 && (trig === 1) === e.skip }); }
-            // the game knows a ramp by its tag (UpdateMovement 0x1f4a2a0: CompareTag on what the ramp rays hit), the bot by its name (report G8).
-            // The tag's literal is not in the dump: once per name, the tag of every ramp and of anything else that carries one
-            if (L !== 13 && !tagSeen[e.n]) { tagSeen[e.n] = 1; try { const tag = (go.method("get_tag").invoke() as Il2Cpp.String).content || ""; if (e.ramp || (tag && tag !== "Untagged")) send({ kind: "tag", n: e.n, L, tag, ramp: e.ramp }); } catch (e2) { lerr("tag", e2); } }
-            // report W5: FallingTrain (+0xcc _fallHeight, +0xd0 _distanceFallen) is not modelled; the first few are logged with the game's own numbers
-            if (ftN < 6 && /Falling/i.test(e.n)) { ftN++; try { const ft = go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.FallingTrain").type.object) as Il2Cpp.Object;
-                if (ft.isNull()) send({ kind: "ftrain", n: e.n, found: false }); else { const h = ft.handle as NativePointer; send({ kind: "ftrain", n: e.n, found: true, fallH: r1(h.add(0xcc).readFloat()), fallen: r1(h.add(0xd0).readFloat()) }); } } catch (e2) { send({ kind: "ftrain", n: e.n, err: ("" + e2).slice(0, 160) }); } }
-            // moving trains: the game's own numbers for the first few (MovingTrain +0xa8 _speed, +0xac _wagons, +0xcc _distance), logged only
-            if (mtN < 6 && /Train_Moving/i.test(e.n)) { mtN++; try { const mt = go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.MovingTrain").type.object) as Il2Cpp.Object;
-                if (mt.isNull()) send({ kind: "mtrain", n: e.n, found: false }); else { const h = mt.handle as NativePointer; send({ kind: "mtrain", n: e.n, found: true, speed: f4(h.add(0xa8).readFloat()), wagons: f4(h.add(0xac).readFloat()), dist: r1(h.add(0xcc).readFloat()) }); } } catch (e2) { send({ kind: "mtrain", n: e.n, err: ("" + e2).slice(0, 160) }); } }
-        }
-        return e;
-    }
-    // OverlapBoxNonAlloc returns at most the array's ARRN colliders: a full array means some were left out. The query is then split in
-    // halves, down to an eighth of the range; a collider on a seam comes twice and the callers keep the first
-    function overlapEach(pz: number, zA: number, zB: number, mask: number, what: string, fn: (c: Il2Cpp.Object) => void, depth = 0) {
-        const n = overlap(pz, zA, zB, mask);
-        if (n >= ARRN) { ovf("query", { q: what, z: [r1(zA), r1(zB)], depth, lost: depth >= 3 });
-            if (depth < 3) { const zm = (zA + zB) / 2; overlapEach(pz, zA, zm, mask, what, fn, depth + 1); overlapEach(pz, zm, zB, mask, what, fn, depth + 1); return; } }
-        for (let i = 0; i < n; i++) fn(arr.get(i));
-    }
     function overlap(pz: number, zA: number, zB: number, mask: number): number {
         cMem.writeFloat(0); cMem.add(4).writeFloat(95); cMem.add(8).writeFloat(pz + (zA + zB) / 2);
         eMem.writeFloat(32); eMem.add(4).writeFloat(105); eMem.add(8).writeFloat((zB - zA) / 2);
-        if (qti !== null) { try { return OverlapBox.invoke(cV, eV, arr, qV, mask, qti) as number; } catch (e) { qtiErr = ("" + e).slice(0, 140); qti = null; OverlapBox = Physics.method("OverlapBoxNonAlloc", 5); } }
+        if (qti !== null) { try { return OverlapBox.invoke(cV, eV, arr, qV, mask, qti) as number; } catch (e) { qtiErr = ("" + e).slice(0, 140); qti = null; OverlapBox = Physics.method("OverlapBoxNonAlloc", 5);
+            if (snHas6 && snF) { snHas6 = 0; try { snF.has6(snS, 0); } catch (e2) { snFail("sn_set_has6", e2); } } } }   // the C layer takes the 5-argument one too
         if (qtiErr) { lerr("OverlapBox6", qtiErr); qtiErr = ""; }
         return OverlapBox.invoke(cV, eV, arr, qV, mask) as number;
     }
-    // Near zone: every plan. Far zone: a few times a second, kept in a list (boxes stand in world space, moving trains' too).
-    let farList: Ent[] = [], farAt = -999, tSense = 0;
-    let bbadN = 0, bmoveN = 0; const rampSeen: any = {}, tagSeen: any = {};
-    function take(c: Il2Cpp.Object, pz: number): Ent | null {
-        const e = entOf(c);
-        if (e.skip) return null;
-        if (e.f < 0 || e.z1 < pz - 45 || frame - e.f > (e.z0 - pz < 400 ? 45 : 150)) {
-            const zc = (e.z0 + e.z1) / 2, yt = e.y1, had = e.f > 0;
-            readBounds(c, e);
-            // the same read gave garbage for most coins (zeros, 1e28): an obstacle read like that would be invisible until
-            // its next read. The box query has just returned this collider, so its bounds must touch the queried space.
-            let tries = 0;
-            const inQ = () => e.x1 >= -34 && e.x0 <= 34 && e.y1 >= -12 && e.y0 <= 202 && e.z1 >= pz - 60 && e.z0 <= pz + 2700;
-            while (!inQ() && tries < 2) { tries++; readBounds(c, e); }
-            if (tries) {
-                if (bbadN++ < 60) send({ kind: "bbad", f: frame, n: e.n, tries, ok: inQ(), x: [r1(e.x0), r1(e.x1)], y: [r1(e.y0), r1(e.y1)], dz: [r1(e.z0 - pz), r1(e.z1 - pz)] });
-                if (!inQ()) { e.f = -1; return null; }
-            }
-            // boxes are taken as standing between reads. One that moved (report W5: FallingTrain drops at 45 * SpeedModifier, distance-reacting
-            // blockers) is only logged so far: how often, and how far, is not known from the dump
-            if (had && (Math.abs((e.z0 + e.z1) / 2 - zc) > 1 || Math.abs(e.y1 - yt) > 1) && bmoveN++ < 80) send({ kind: "bmove", f: frame, n: e.n, L: e.L, dzc: r1((e.z0 + e.z1) / 2 - zc), dy: r1(e.y1 - yt), y: [r1(e.y0), r1(e.y1)], dz: [r1(e.z0 - pz), r1(e.z1 - pz)] });
-            if (e.ramp && !rampSeen[e.n]) { rampSeen[e.n] = 1; send({ kind: "rampb", n: e.n, x: [r1(e.x0), r1(e.x1)], y: [r1(e.y0), r1(e.y1)], len: r1(e.z1 - e.z0) }); }   // report G7: the ramp's own geometry, against the planner's 29.2 / 29 / 24 / 62 profile
+    type Mt = { p: NativePointer, s: number, d: number, f: number, sh: number, ci?: number, gone?: boolean };   // sh: _showingGraphics (+0xd0) as of frame f; ci: a train of sense.so (sn_mt), gone: freed there
+    type CoinIt = { l: number, y: number, z: number, x: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number, k?: string };   // k: the collider (sensecmp)
+    type PwIt = { n: string, l: number, y: number, z: number, x: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number };
+    const rampOf = (pn: string, name: string) => pn === "Rigidbody" || /Ramp/i.test(name), skipOf = (L: number, n: string) => L === 13 && !/bush|powerbox/i.test(n);
+    const sendG = send, lerrG = (k: string, e: any) => lerr(k, e);
+    // The JS world layer as a context: the main one (SENSE_MODE 0, nearDump, the fallback from sense.so) and in SENSE_MODE 2 a shadow that reads
+    // the same world to check sense.so against (sensecmp). The shadow sends nothing, spends none of the main limits and writes no planner buffer
+    function mkSJ(shadow: boolean, bxF: Float32Array, rpF: Float32Array, bxGo: string[][]) {
+        const send = shadow ? (_m: any) => { } : sendG;
+        const ovf = (what: string, info: any) => { if (!shadow) ovfG(what, info); };
+        const lerr = (k: string, e: any) => { if (!shadow) lerrG(k, e); };
+        const cache: { [k: string]: Ent } = {};
+        const seen13: any = {};
+        let nb = 0, nr = 0, maxAhead = 0, dropB = 0;
+        // Near zone: every plan. Far zone: a few times a second, kept in a list (boxes stand in world space, moving trains' too).
+        let farList: Ent[] = [], farAt = -999, tSense = 0;
+        let bbadN = 0, bmoveN = 0; const rampSeen: any = {}, tagSeen: any = {};
+        // items on a moving train (report W1): MovingTrain.Update 0x1f57c64 sets _pickups.localPosition = _pickupOffset (+0xc0) + forward * _distance (+0xcc) while
+        // _showingGraphics (+0xd0) is set, _distance = _speed (+0xa8) * (train z - body z) (or it falls by ForwardSpeedTarget * dt * _speed): the item comes towards
+        // us at _speed * v. Its z: the z read plus how far _distance moved since (memory reads, once a frame per train); the planner gets _speed (cn [4])
+        const mtOf: { [k: string]: Mt } = {}; let mtType: any = null, mtChkN = 0;
+        const mtDist = (m: Mt): number => { if (m.ci !== undefined) return pxDist(m); if (m.f !== frame) { m.f = frame; try { m.sh = m.p.add(0xd0).readU8(); if (m.sh) m.d = m.p.add(0xcc).readFloat(); } catch (e) { lerr("movingTrain", e); } } return m.d; };
+        const mtOn = (m: Mt): boolean => { mtDist(m); return m.sh !== 0; };
+        // MovingTrain.Update 0x1f57c64 moves the pickups (and _distance means anything for them) only while _showingGraphics is set: an item read while it
+        // was off stands where it is (ds false), and its place once the train shows is not known (the bounds are read again then: senseCoins)
+        const zNow = (c: { z: number, m?: Mt | null, dr?: number, ds?: boolean }): number => c.m && c.ds !== false ? c.z + mtDist(c.m) - (c.dr as number) : c.z;
+        let gcipM: any = null;   // GameObject.GetComponentInParent(System.Type), looked up once
+        // the train an item rides, asked once per item placed (a pooled item moves to another chunk only through a fresh entry)
+        const mtFor = (ent: Ent): Mt | null => { try { if (!mtType) mtType = findClass("SYBO.Subway.MovingTrain").type.object;
+                if (!gcipM) gcipM = ent.go.class.method("GetComponentInParent").overload("System.Type"); const mo = gcipM.bind(ent.go).invoke(mtType) as Il2Cpp.Object; if (!mo || mo.isNull()) return null;
+                const k = mo.handle.toString(); let m = mtOf[k]; if (!m) { const p = mo.handle as NativePointer, s = p.add(0xa8).readFloat(); if (!(s >= 0 && s < 5)) { lerr("MovingTrain._speed", "read " + s); return null; } m = mtOf[k] = { p, s, d: 0, f: -1, sh: 0 }; send({ kind: "mtrain", n: ent.n, speed: f4(s), wagons: f4(p.add(0xac).readFloat()), dist: r1(p.add(0xcc).readFloat()), show: p.add(0xd0).readU8() }); }
+                return m; } catch (e) { lerr("movingTrain", e); return null; } };
+        // collider extents of an item by its name: a read from a pooled item is often not set yet (logged hy 0), the last good one of its kind stands in (0 = none yet)
+        const extOf: { [k: string]: number[] } = {};
+        type Coin = { x: number, y: number, z: number, w: number, n?: string, f?: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number };
+        const coinCache: { [k: string]: Coin } = {};
+        let staleN = 0, cposN = 0, cposBad = 0, offLaneN = 0, cextN = 0, coinHalfW = 0, ftN = 0, mtN = 0;
+        const pwTrack: { [k: string]: PwIt } = {};
+        const seenNm: any = {}; let probeTick = 0, c0Since = 0;
+        let coinZ: CoinIt[] = [];
+        function readBounds(c: Il2Cpp.Object, e: Ent) {
+            const bd: any = c.method("get_bounds").invoke();
+            const ce: any = bd.field("m_Center").value, ex: any = bd.field("m_Extents").value;
+            const x = ce.field("x").value as number, y = ce.field("y").value as number, z = ce.field("z").value as number;
+            const hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number;
+            e.x0 = x - hx; e.x1 = x + hx; e.y0 = y - hy; e.y1 = y + hy; e.z0 = z - hz; e.z1 = z + hz; e.zero = hx === 0 && hz === 0; e.f = frame;
         }
-        return e.zero ? null : e;
-    }
-    function sense(pz: number, range: number) {
-        const now = Date.now();
-        const list: Ent[] = [];
-        overlapEach(pz, -40, 360, OBST_MASK, "near", (c: Il2Cpp.Object) => { const e = take(c, pz); if (e && (e as any).seen !== frame) { (e as any).seen = frame; list.push(e); } });
-        if (frame - farAt >= 24) {
-            farAt = frame; farList = [];
-            const inFar: any = {};
-            overlapEach(pz, 340, range, OBST_MASK, "far", (c: Il2Cpp.Object) => { const e = take(c, pz), k = c.handle.toString(); if (e && !inFar[k]) { inFar[k] = 1; farList.push(e); } });
-        }
-        for (const e of farList) if ((e as any).seen !== frame) list.push(e);
-        nb = 0; nr = 0; maxAhead = 0; let dropB = 0;
-        const rampParts: { l: number, z0: number, z1: number }[] = [];
-        const plats: { x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, go: string[] }[] = [];
-        for (const e of list) {
-            const z0 = e.z0 - pz, z1 = e.z1 - pz;
-            if (z1 < -8 || e.x1 < -32 || e.x0 > 32) continue;
-            if (e.ramp) { rampParts.push({ l: Math.max(-1, Math.min(1, Math.round((e.x0 + e.x1) / 40))), z0, z1 }); continue; }
-            if (nb >= MAXB) { dropB++; continue; }
-            // station platforms come as several boxes end to end: one box for the planner (the join looked like a wall and a gap)
-            if (e.y1 > 5 && e.y1 < 20 && e.y0 < 5 && z1 - z0 > 60) { plats.push({ x0: e.x0, x1: e.x1, y0: e.y0, y1: e.y1, z0, z1, go: [e.go.handle.toString()] }); continue; }
-            const o = nb * 8;
-            bxF[o] = e.x0; bxF[o + 1] = e.x1; bxF[o + 2] = e.y0; bxF[o + 3] = e.y1; bxF[o + 4] = z0; bxF[o + 5] = z1; bxF[o + 6] = 0; bxF[o + 7] = 0; bxGo[nb] = [e.go.handle.toString()];
-            nb++; if (z0 > maxAhead) maxAhead = z0;
-        }
-        plats.sort((a, b) => a.x0 - b.x0 || a.z0 - b.z0);
-        for (let k = 0; k < plats.length; k++) {
-            const p = plats[k];
-            while (k + 1 < plats.length && Math.abs(plats[k + 1].x0 - p.x0) < 1 && Math.abs(plats[k + 1].y1 - p.y1) < 0.5 && plats[k + 1].z0 <= p.z1 + 2) { if (plats[k + 1].z1 > p.z1) p.z1 = plats[k + 1].z1; p.go.push(...plats[k + 1].go); k++; }
-            if (nb >= MAXB) { dropB += plats.length - k; break; }
-            const o = nb * 8;
-            bxF[o] = p.x0; bxF[o + 1] = p.x1; bxF[o + 2] = p.y0; bxF[o + 3] = p.y1; bxF[o + 4] = p.z0; bxF[o + 5] = p.z1; bxF[o + 6] = 0; bxF[o + 7] = 0; bxGo[nb] = p.go;
-            nb++; if (p.z0 > maxAhead) maxAhead = p.z0;
-        }
-        // ramps: the parts of one ramp (slope, side rails) merged into a span per lane
-        rampParts.sort((a, b) => a.z0 - b.z0);
-        const open: any = {}, spans: { l: number, z0: number, z1: number }[] = [];
-        for (const e of rampParts) {
-            const cur = open[e.l];
-            /* parts of one ramp overlap; two ramps in a row in one lane stand ~22 apart and must stay two spans
-               (merged into one, the first ramp vanished for the planner: "no way out" in front of a free ramp, died) */
-            if (cur && e.z0 <= cur.z1 + 5) { if (e.z1 > cur.z1) cur.z1 = e.z1; }
-            else if (spans.length < MAXR) { open[e.l] = { l: e.l, z0: e.z0, z1: e.z1 }; spans.push(open[e.l]); }
-        }
-        nr = spans.length;
-        for (let k = 0; k < nr; k++) { rpF[k * 4] = spans[k].l + 1; rpF[k * 4 + 1] = spans[k].z0; rpF[k * 4 + 2] = spans[k].z1; rpF[k * 4 + 3] = 0; }
-        bxMem.writeByteArray(bxF.buffer.slice(0, Math.max(1, nb) * 32) as ArrayBuffer);
-        rpMem.writeByteArray(rpF.buffer.slice(0, Math.max(1, nr) * 16) as ArrayBuffer);
-        if (dropB) ovf("MAXB", { drop: dropB, kept: nb, far: r1(maxAhead) });
-        tSense = Date.now() - now;
-    }
-    // items on a moving train (report W1): MovingTrain.Update 0x1f57c64 sets _pickups.localPosition = _pickupOffset (+0xc0) + forward * _distance (+0xcc) while
-    // _showingGraphics (+0xd0) is set, _distance = _speed (+0xa8) * (train z - body z) (or it falls by ForwardSpeedTarget * dt * _speed): the item comes towards
-    // us at _speed * v. Its z: the z read plus how far _distance moved since (memory reads, once a frame per train); the planner gets _speed (cn [4])
-    type Mt = { p: NativePointer, s: number, d: number, f: number, sh: number };   // sh: _showingGraphics (+0xd0) as of frame f
-    const mtOf: { [k: string]: Mt } = {}; let mtType: any = null, mtChkN = 0;
-    const mtDist = (m: Mt): number => { if (m.f !== frame) { m.f = frame; try { m.sh = m.p.add(0xd0).readU8(); if (m.sh) m.d = m.p.add(0xcc).readFloat(); } catch (e) { lerr("movingTrain", e); } } return m.d; };
-    const mtOn = (m: Mt): boolean => { mtDist(m); return m.sh !== 0; };
-    // MovingTrain.Update 0x1f57c64 moves the pickups (and _distance means anything for them) only while _showingGraphics is set: an item read while it
-    // was off stands where it is (ds false), and its place once the train shows is not known (the bounds are read again then: senseCoins)
-    const zNow = (c: { z: number, m?: Mt | null, dr?: number, ds?: boolean }): number => c.m && c.ds !== false ? c.z + mtDist(c.m) - (c.dr as number) : c.z;
-    let gcipM: any = null;   // GameObject.GetComponentInParent(System.Type), looked up once
-    // the train an item rides, asked once per item placed (a pooled item moves to another chunk only through a fresh entry)
-    const mtFor = (ent: Ent): Mt | null => { try { if (!mtType) mtType = findClass("SYBO.Subway.MovingTrain").type.object;
-            if (!gcipM) gcipM = ent.go.class.method("GetComponentInParent").overload("System.Type"); const mo = gcipM.bind(ent.go).invoke(mtType) as Il2Cpp.Object; if (!mo || mo.isNull()) return null;
-            const k = mo.handle.toString(); let m = mtOf[k]; if (!m) { const p = mo.handle as NativePointer, s = p.add(0xa8).readFloat(); if (!(s >= 0 && s < 5)) { lerr("MovingTrain._speed", "read " + s); return null; } m = mtOf[k] = { p, s, d: 0, f: -1, sh: 0 }; send({ kind: "mtrain", n: ent.n, speed: f4(s), wagons: f4(p.add(0xac).readFloat()), dist: r1(p.add(0xcc).readFloat()), show: p.add(0xd0).readU8() }); }
-            return m; } catch (e) { lerr("movingTrain", e); return null; } };
-    // collider extents of an item by its name: a read from a pooled item is often not set yet (logged hy 0), the last good one of its kind stands in (0 = none yet)
-    const extOf: { [k: string]: number[] } = {};
-    type Coin = { x: number, y: number, z: number, w: number, n?: string, f?: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number };
-    const coinCache: { [k: string]: Coin } = {};
-    let staleN = 0, cposN = 0, cposBad = 0, offLaneN = 0, csSeen = 0, csGot = 0, csX = 0, csY = 0, csAt = 0, csMissN = 0;
-    let csO = 0, csOGot = 0, csOX = 0, csOY = 0;   // the same for the coins in our own lane as we pass them (coinstat seenOwn, gotOwn, missXOwn, missYOwn; seen counts all three lanes)
-    let pwTrack: { [k: string]: { n: string, l: number, y: number, z: number, x: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number } } = {};
-    const seenNm: any = {}; let probeTick = 0, c0Since = 0;
-    let coinZ: { l: number, y: number, z: number, x: number, m?: Mt | null, dr?: number, ds?: boolean, hy: number, hx: number }[] = [];
-    function senseCoins(pz: number, range: number) {
-        coinZ = []; const seenK: any = {};
-        overlapEach(pz, 0, range, 1 << 22, "coins", (c: Il2Cpp.Object) => {
+        function entOf(c: Il2Cpp.Object): Ent {
             const key = c.handle.toString();
-            if (seenK[key]) return; seenK[key] = 1;
-            if (coinZ.length >= MAXC) { ovf("MAXC", { range: r1(range) }); return; }
-            let e = coinCache[key];
-            // coins are pooled objects: a cached position is only good while it lies inside the box that just returned the
-            // collider, and not for long (seen: whole minutes with no coins at all until the cache was cleared by an origin reset)
-            const zc0 = e ? zNow(e) : 0, stale = !!e && (zc0 > pz + range + 10 || Math.abs(e.x) > 33 || e.y < -12 || e.y > 202);
-            if (stale && staleN++ < 30) send({ kind: "cstale", f: frame, n: e!.n, x: r1(e!.x), y: r1(e!.y), dz: r1(zc0 - pz), mt: e!.m ? f4(e!.m.s) : 0 });
-            const fresh = !e || zc0 < pz - 5 || stale;
-            if (fresh || frame - (e!.f || 0) > 120 || (e!.m && e!.ds === false && mtOn(e!.m))) {
-                const bnd: any = c.method("get_bounds").invoke(); const ce: any = bnd.field("m_Center").value;
-                if (cextN < 40) { try { const ex: any = bnd.field("m_Extents").value; const hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number; if (hx > 0.2 && hx < 8) { cextN++; if (hx > coinHalfW) coinHalfW = hx; if (cextN <= 6 || cextN === 40) send({ kind: "cext", f: frame, h: [r1(hx), r1(hy), r1(hz)], max: r1(coinHalfW) }); } } catch (e) { cextN = 99; send({ kind: "cext", err: ("" + e).slice(0, 120) }); } }
-                const ent = entOf(c);
-                // the bounds of a coin fresh from the pool are often not set yet (seen: x 0 y 0, x -1001233, 7e28): then the
-                // transform is asked, and a coin whose place is still unknown is left for the next look instead of being remembered wrong
-                let cx = ce.field("x").value as number, cy = ce.field("y").value as number, cz = ce.field("z").value as number;
-                const okPos = (x: number, y: number, z: number) => z > pz - 6 && z < pz + range + 10 && Math.abs(x) < 33 && y > 2 && y < 202;
-                if (!okPos(cx, cy, cz) || cposN < 25) {
-                    const tp: any = (c.method("get_transform").invoke() as Il2Cpp.Object).method("get_position").invoke();
-                    const tx = tp.field("x").value as number, ty = tp.field("y").value as number, tz = tp.field("z").value as number;
-                    const bad = !okPos(cx, cy, cz);
-                    if (cposN++ < 60 || (bad && cposBad++ < 40)) send({ kind: "cpos", f: frame, n: ent.n, bad, b: [r1(cx), r1(cy), r1(cz - pz)], t: [r1(tx), r1(ty), r1(tz - pz)] });
-                    if (bad) { if (!okPos(tx, ty, tz)) { delete coinCache[key]; return; } cx = tx; cy = ty; cz = tz; }
-                }
-                if (Math.abs(cx - 20 * Math.round(cx / 20)) > 2.5 && offLaneN++ < 60) send({ kind: "coff", f: frame, n: ent.n, x: r1(cx), y: r1(cy), dz: r1(cz - pz) });
-                const nm = ent.n.split("/")[1] || ""; let hy = 0, hx = 0;
-                try { const ex: any = bnd.field("m_Extents").value; hy = ex.field("y").value as number; hx = ex.field("x").value as number; } catch (e2) { }
-                if (hy > 0.5 && hy < 40 && hx > 0.5 && hx < 15 && okPos(ce.field("x").value as number, ce.field("y").value as number, ce.field("z").value as number)) extOf[nm] = [hy, hx]; else if (extOf[nm]) [hy, hx] = extOf[nm]; else hy = hx = 0;
-                const m = fresh ? mtFor(ent) : e!.m || null;
-                if (m && !fresh && mtChkN < 40) { mtChkN++; send({ kind: "mtcoin", f: frame, s: f4(m.s), pred: r1(zc0 - pz), read: r1(cz - pz), d: r1(mtDist(m)) }); }   // the prediction against a fresh read (a mirrored chunk would move it the other way)
-                e = coinCache[key] = { f: frame, x: cx, y: cy, z: cz, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: nm, m, dr: m ? mtDist(m) : 0, ds: m ? m.sh !== 0 : true, hy, hx };
-                const k2 = "22 " + ent.n;
-                if (!seenNm[k2]) { seenNm[k2] = 1; const ex: any = (c.method("get_bounds").invoke() as any).field("m_Extents").value; send({ kind: "nm", L: 22, n: ent.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz), hy: r1(ex.field("y").value as number) }); }
+            let e = cache[key];
+            if (!e) {
+                const go = c.method("get_gameObject").invoke() as Il2Cpp.Object;
+                const name = (go.method("get_name").invoke() as Il2Cpp.String).content || "";
+                const par = (go.method("get_transform").invoke() as Il2Cpp.Object).method("get_parent").invoke() as Il2Cpp.Object;
+                const pn = par.isNull() ? "" : ((par.method("get_name").invoke() as Il2Cpp.String).content || "");
+                const L = go.method("get_layer").invoke() as number;
+                e = cache[key] = { n: pn + "/" + name, L, ramp: rampOf(pn, name), /* no box is carried forward: 32 "Train_Moving" colliders tracked from 880 ahead until behind us never changed bounds or transform in world space (report W6). One that does move between two reads is logged (bmove) */ skip: skipOf(L, pn + "/" + name), f: -1, x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0, zero: false, go };
+                nameEv(e.n, L, e.skip, e.ramp, go); objEv(e.n, go);
             }
-            const zc = zNow(e), it = { l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + 8 * e.w, y: e.y, z: e.z, x: e.x, m: e.m, dr: e.dr, ds: e.ds, hy: e.hy, hx: e.hx };
-            if (e.w && zc > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200) { coinZ.unshift(it); if (zc - pz < 600) pwTrack[key] = { n: e.n || "", l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)), y: e.y, z: e.z, x: e.x, m: e.m, dr: e.dr, ds: e.ds, hy: e.hy, hx: e.hx }; }
-            else if (zc > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200 && coinZ.length < MAXC - 8) coinZ.push(it);
-        });
-    }
-    function probeNames(pz: number) {
-        const n = overlap(pz, 0, 500, -1);
-        for (let i = 0; i < n; i++) {
-            const c = arr.get(i), e = entOf(c);
-            if (e.L === 22) continue;
-            const k2 = e.L + " " + e.n;
-            if (seenNm[k2]) continue;
-            seenNm[k2] = 1; readBounds(c, e);
-            send({ kind: "nm", L: e.L, n: e.n, x: r1((e.x0 + e.x1) / 2), y: r1(e.y0) + ".." + r1(e.y1), dz: r1(e.z0 - pz) }); e.f = -1;
+            return e;
         }
-    }
-    function nearDump(pz: number): string[] {
-        try {
-            const n = overlap(pz, -40, 70, -1), out: string[] = [];
+        // events of a new name (layer 13 trigger, tag) and of a new object (falling / moving train), main context only; sense.so's name_cb / obj_cb call them too
+        const nameEv = (n: string, L: number, skip: boolean, ramp: boolean, go: Il2Cpp.Object) => {
+            if (shadow) return;
+            // layer 13: what trips the runner is a StumbleTrigger on the object or above it (Trigger_OnCharacterEnter 0x1f5b394), the name is the
+            // bot's stand-in (report W4). Whether the two agree is not known from the dump (no bush or powerbox met in the audited run), so the
+            // component is looked up once per name and logged next to the name's verdict; the name still decides
+            if (L === 13 && !seen13[n]) { seen13[n] = 1; let trig = -1;
+                try { trig = (go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.StumbleTrigger").type.object) as Il2Cpp.Object).isNull() ? 0 : 1; } catch (e2) { lerr("StumbleTrigger", e2); }
+                send({ kind: "l13", n: n, skip: skip, trig, differs: trig >= 0 && (trig === 1) === skip }); }
+            // the game knows a ramp by its tag (UpdateMovement 0x1f4a2a0: CompareTag on what the ramp rays hit), the bot by its name (report G8).
+            // The tag's literal is not in the dump: once per name, the tag of every ramp and of anything else that carries one
+            if (L !== 13 && !tagSeen[n]) { tagSeen[n] = 1; try { const tag = (go.method("get_tag").invoke() as Il2Cpp.String).content || ""; if (ramp || (tag && tag !== "Untagged")) send({ kind: "tag", n: n, L, tag, ramp: ramp }); } catch (e2) { lerr("tag", e2); } }
+        };
+        const objEv = (n: string, go: Il2Cpp.Object) => {
+            if (shadow) return;
+            // report W5: FallingTrain (+0xcc _fallHeight, +0xd0 _distanceFallen) is not modelled; the first few are logged with the game's own numbers
+            if (ftN < 6 && /Falling/i.test(n)) { ftN++; try { const ft = go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.FallingTrain").type.object) as Il2Cpp.Object;
+                if (ft.isNull()) send({ kind: "ftrain", n: n, found: false }); else { const h = ft.handle as NativePointer; send({ kind: "ftrain", n: n, found: true, fallH: r1(h.add(0xcc).readFloat()), fallen: r1(h.add(0xd0).readFloat()) }); } } catch (e2) { send({ kind: "ftrain", n: n, err: ("" + e2).slice(0, 160) }); } }
+            // moving trains: the game's own numbers for the first few (MovingTrain +0xa8 _speed, +0xac _wagons, +0xcc _distance), logged only
+            if (mtN < 6 && /Train_Moving/i.test(n)) { mtN++; try { const mt = go.method("GetComponentInParent").overload("System.Type").invoke(findClass("SYBO.Subway.MovingTrain").type.object) as Il2Cpp.Object;
+                if (mt.isNull()) send({ kind: "mtrain", n: n, found: false }); else { const h = mt.handle as NativePointer; send({ kind: "mtrain", n: n, found: true, speed: f4(h.add(0xa8).readFloat()), wagons: f4(h.add(0xac).readFloat()), dist: r1(h.add(0xcc).readFloat()) }); } } catch (e2) { send({ kind: "mtrain", n: n, err: ("" + e2).slice(0, 160) }); } }
+        };
+        // OverlapBoxNonAlloc returns at most the array's ARRN colliders: a full array means some were left out. The query is then split in
+        // halves, down to an eighth of the range; a collider on a seam comes twice and the callers keep the first
+        function overlapEach(pz: number, zA: number, zB: number, mask: number, what: string, fn: (c: Il2Cpp.Object) => void, depth = 0) {
+            const n = overlap(pz, zA, zB, mask);
+            if (n >= ARRN) { ovf("query", { q: what, z: [r1(zA), r1(zB)], depth, lost: depth >= 3 });
+                if (depth < 3) { const zm = (zA + zB) / 2; overlapEach(pz, zA, zm, mask, what, fn, depth + 1); overlapEach(pz, zm, zB, mask, what, fn, depth + 1); return; } }
+            for (let i = 0; i < n; i++) fn(arr.get(i));
+        }
+        function take(c: Il2Cpp.Object, pz: number): Ent | null {
+            const e = entOf(c);
+            if (e.skip) return null;
+            if (e.f < 0 || e.z1 < pz - 45 || frame - e.f > (e.z0 - pz < 400 ? 45 : 150)) {
+                const zc = (e.z0 + e.z1) / 2, yt = e.y1, had = e.f > 0;
+                readBounds(c, e);
+                // the same read gave garbage for most coins (zeros, 1e28): an obstacle read like that would be invisible until
+                // its next read. The box query has just returned this collider, so its bounds must touch the queried space.
+                let tries = 0;
+                const inQ = () => e.x1 >= -34 && e.x0 <= 34 && e.y1 >= -12 && e.y0 <= 202 && e.z1 >= pz - 60 && e.z0 <= pz + 2700;
+                while (!inQ() && tries < 2) { tries++; readBounds(c, e); }
+                if (tries) {
+                    if (bbadN++ < 60) send({ kind: "bbad", f: frame, n: e.n, tries, ok: inQ(), x: [r1(e.x0), r1(e.x1)], y: [r1(e.y0), r1(e.y1)], dz: [r1(e.z0 - pz), r1(e.z1 - pz)] });
+                    if (!inQ()) { e.f = -1; return null; }
+                }
+                // boxes are taken as standing between reads. One that moved (report W5: FallingTrain drops at 45 * SpeedModifier, distance-reacting
+                // blockers) is only logged so far: how often, and how far, is not known from the dump
+                if (had && (Math.abs((e.z0 + e.z1) / 2 - zc) > 1 || Math.abs(e.y1 - yt) > 1) && bmoveN++ < 80) send({ kind: "bmove", f: frame, n: e.n, L: e.L, dzc: r1((e.z0 + e.z1) / 2 - zc), dy: r1(e.y1 - yt), y: [r1(e.y0), r1(e.y1)], dz: [r1(e.z0 - pz), r1(e.z1 - pz)] });
+                if (e.ramp && !rampSeen[e.n]) { rampSeen[e.n] = 1; send({ kind: "rampb", n: e.n, x: [r1(e.x0), r1(e.x1)], y: [r1(e.y0), r1(e.y1)], len: r1(e.z1 - e.z0) }); }   // report G7: the ramp's own geometry, against the planner's 29.2 / 29 / 24 / 62 profile
+            }
+            return e.zero ? null : e;
+        }
+        function sense(pz: number, range: number) {
+            const now = Date.now();
+            const list: Ent[] = [];
+            overlapEach(pz, -40, 360, OBST_MASK, "near", (c: Il2Cpp.Object) => { const e = take(c, pz); if (e && (e as any).seen !== frame) { (e as any).seen = frame; list.push(e); } });
+            if (frame - farAt >= 24) {
+                farAt = frame; farList = [];
+                const inFar: any = {};
+                overlapEach(pz, 340, range, OBST_MASK, "far", (c: Il2Cpp.Object) => { const e = take(c, pz), k = c.handle.toString(); if (e && !inFar[k]) { inFar[k] = 1; farList.push(e); } });
+            }
+            for (const e of farList) if ((e as any).seen !== frame) list.push(e);
+            nb = 0; nr = 0; maxAhead = 0; dropB = 0;
+            const rampParts: { l: number, z0: number, z1: number }[] = [];
+            const plats: { x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, go: string[] }[] = [];
+            for (const e of list) {
+                const z0 = e.z0 - pz, z1 = e.z1 - pz;
+                if (z1 < -8 || e.x1 < -32 || e.x0 > 32) continue;
+                if (e.ramp) { rampParts.push({ l: Math.max(-1, Math.min(1, Math.round((e.x0 + e.x1) / 40))), z0, z1 }); continue; }
+                if (nb >= MAXB) { dropB++; continue; }
+                // station platforms come as several boxes end to end: one box for the planner (the join looked like a wall and a gap)
+                if (e.y1 > 5 && e.y1 < 20 && e.y0 < 5 && z1 - z0 > 60) { plats.push({ x0: e.x0, x1: e.x1, y0: e.y0, y1: e.y1, z0, z1, go: [e.go.handle.toString()] }); continue; }
+                const o = nb * 8;
+                bxF[o] = e.x0; bxF[o + 1] = e.x1; bxF[o + 2] = e.y0; bxF[o + 3] = e.y1; bxF[o + 4] = z0; bxF[o + 5] = z1; bxF[o + 6] = 0; bxF[o + 7] = 0; bxGo[nb] = [e.go.handle.toString()];
+                nb++; if (z0 > maxAhead) maxAhead = z0;
+            }
+            plats.sort((a, b) => a.x0 - b.x0 || a.z0 - b.z0);
+            for (let k = 0; k < plats.length; k++) {
+                const p = plats[k];
+                while (k + 1 < plats.length && Math.abs(plats[k + 1].x0 - p.x0) < 1 && Math.abs(plats[k + 1].y1 - p.y1) < 0.5 && plats[k + 1].z0 <= p.z1 + 2) { if (plats[k + 1].z1 > p.z1) p.z1 = plats[k + 1].z1; p.go.push(...plats[k + 1].go); k++; }
+                if (nb >= MAXB) { dropB += plats.length - k; break; }
+                const o = nb * 8;
+                bxF[o] = p.x0; bxF[o + 1] = p.x1; bxF[o + 2] = p.y0; bxF[o + 3] = p.y1; bxF[o + 4] = p.z0; bxF[o + 5] = p.z1; bxF[o + 6] = 0; bxF[o + 7] = 0; bxGo[nb] = p.go;
+                nb++; if (p.z0 > maxAhead) maxAhead = p.z0;
+            }
+            // ramps: the parts of one ramp (slope, side rails) merged into a span per lane
+            rampParts.sort((a, b) => a.z0 - b.z0);
+            const open: any = {}, spans: { l: number, z0: number, z1: number }[] = [];
+            for (const e of rampParts) {
+                const cur = open[e.l];
+                /* parts of one ramp overlap; two ramps in a row in one lane stand ~22 apart and must stay two spans
+                   (merged into one, the first ramp vanished for the planner: "no way out" in front of a free ramp, died) */
+                if (cur && e.z0 <= cur.z1 + 5) { if (e.z1 > cur.z1) cur.z1 = e.z1; }
+                else if (spans.length < MAXR) { open[e.l] = { l: e.l, z0: e.z0, z1: e.z1 }; spans.push(open[e.l]); }
+            }
+            nr = spans.length;
+            for (let k = 0; k < nr; k++) { rpF[k * 4] = spans[k].l + 1; rpF[k * 4 + 1] = spans[k].z0; rpF[k * 4 + 2] = spans[k].z1; rpF[k * 4 + 3] = 0; }
+            if (!shadow) { bxMem.writeByteArray(bxF.buffer.slice(0, Math.max(1, nb) * 32) as ArrayBuffer);
+                rpMem.writeByteArray(rpF.buffer.slice(0, Math.max(1, nr) * 16) as ArrayBuffer); }
+            if (dropB) ovf("MAXB", { drop: dropB, kept: nb, far: r1(maxAhead) });
+            tSense = Date.now() - now;
+        }
+        function senseCoins(pz: number, range: number) {
+            coinZ = []; const seenK: any = {};
+            overlapEach(pz, 0, range, 1 << 22, "coins", (c: Il2Cpp.Object) => {
+                const key = c.handle.toString();
+                if (seenK[key]) return; seenK[key] = 1;
+                if (coinZ.length >= MAXC) { ovf("MAXC", { range: r1(range) }); return; }
+                let e = coinCache[key];
+                // coins are pooled objects: a cached position is only good while it lies inside the box that just returned the
+                // collider, and not for long (seen: whole minutes with no coins at all until the cache was cleared by an origin reset)
+                const zc0 = e ? zNow(e) : 0, stale = !!e && (zc0 > pz + range + 10 || Math.abs(e.x) > 33 || e.y < -12 || e.y > 202);
+                if (stale && staleN++ < 30) send({ kind: "cstale", f: frame, n: e!.n, x: r1(e!.x), y: r1(e!.y), dz: r1(zc0 - pz), mt: e!.m ? f4(e!.m.s) : 0 });
+                const fresh = !e || zc0 < pz - 5 || stale;
+                if (fresh || frame - (e!.f || 0) > 120 || (e!.m && e!.ds === false && mtOn(e!.m))) {
+                    const bnd: any = c.method("get_bounds").invoke(); const ce: any = bnd.field("m_Center").value;
+                    if (cextN < 40) { try { const ex: any = bnd.field("m_Extents").value; const hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number; if (hx > 0.2 && hx < 8) { cextN++; if (hx > coinHalfW) coinHalfW = hx; if (cextN <= 6 || cextN === 40) send({ kind: "cext", f: frame, h: [r1(hx), r1(hy), r1(hz)], max: r1(coinHalfW) }); } } catch (e) { cextN = 99; send({ kind: "cext", err: ("" + e).slice(0, 120) }); } }
+                    const ent = entOf(c);
+                    // the bounds of a coin fresh from the pool are often not set yet (seen: x 0 y 0, x -1001233, 7e28): then the
+                    // transform is asked, and a coin whose place is still unknown is left for the next look instead of being remembered wrong
+                    let cx = ce.field("x").value as number, cy = ce.field("y").value as number, cz = ce.field("z").value as number;
+                    const okPos = (x: number, y: number, z: number) => z > pz - 6 && z < pz + range + 10 && Math.abs(x) < 33 && y > 2 && y < 202;
+                    if (!okPos(cx, cy, cz) || cposN < 25) {
+                        const tp: any = (c.method("get_transform").invoke() as Il2Cpp.Object).method("get_position").invoke();
+                        const tx = tp.field("x").value as number, ty = tp.field("y").value as number, tz = tp.field("z").value as number;
+                        const bad = !okPos(cx, cy, cz);
+                        if (cposN++ < 60 || (bad && cposBad++ < 40)) send({ kind: "cpos", f: frame, n: ent.n, bad, b: [r1(cx), r1(cy), r1(cz - pz)], t: [r1(tx), r1(ty), r1(tz - pz)] });
+                        if (bad) { if (!okPos(tx, ty, tz)) { delete coinCache[key]; return; } cx = tx; cy = ty; cz = tz; }
+                    }
+                    if (Math.abs(cx - 20 * Math.round(cx / 20)) > 2.5 && offLaneN++ < 60) send({ kind: "coff", f: frame, n: ent.n, x: r1(cx), y: r1(cy), dz: r1(cz - pz) });
+                    const nm = ent.n.split("/")[1] || ""; let hy = 0, hx = 0;
+                    try { const ex: any = bnd.field("m_Extents").value; hy = ex.field("y").value as number; hx = ex.field("x").value as number; } catch (e2) { }
+                    if (hy > 0.5 && hy < 40 && hx > 0.5 && hx < 15 && okPos(ce.field("x").value as number, ce.field("y").value as number, ce.field("z").value as number)) extOf[nm] = [hy, hx]; else if (extOf[nm]) [hy, hx] = extOf[nm]; else hy = hx = 0;
+                    const m = fresh ? mtFor(ent) : e!.m || null;
+                    if (m && !fresh && mtChkN < 40) { mtChkN++; send({ kind: "mtcoin", f: frame, s: f4(m.s), pred: r1(zc0 - pz), read: r1(cz - pz), d: r1(mtDist(m)) }); }   // the prediction against a fresh read (a mirrored chunk would move it the other way)
+                    e = coinCache[key] = { f: frame, x: cx, y: cy, z: cz, w: /coin/i.test(ent.n) ? 0 : /Token/i.test(ent.n) ? 2 : 1, n: nm, m, dr: m ? mtDist(m) : 0, ds: m ? m.sh !== 0 : true, hy, hx };
+                    const k2 = "22 " + ent.n;
+                    if (!seenNm[k2]) { seenNm[k2] = 1; const ex: any = (c.method("get_bounds").invoke() as any).field("m_Extents").value; send({ kind: "nm", L: 22, n: ent.n, x: r1(e.x), y: r1(e.y), dz: r1(e.z - pz), hy: r1(ex.field("y").value as number) }); }
+                }
+                const zc = zNow(e), it = { l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)) + 8 * e.w, y: e.y, z: e.z, x: e.x, m: e.m, dr: e.dr, ds: e.ds, hy: e.hy, hx: e.hx, k: key };
+                if (e.w && zc > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200) { coinZ.unshift(it); if (zc - pz < 600) pwTrack[key] = { n: e.n || "", l: Math.max(0, Math.min(2, Math.round(e.x / 20) + 1)), y: e.y, z: e.z, x: e.x, m: e.m, dr: e.dr, ds: e.ds, hy: e.hy, hx: e.hx }; }
+                else if (zc > pz + 5 && Math.abs(e.x) < 30 && Math.abs(e.y) < 200 && coinZ.length < MAXC - 8) coinZ.push(it);
+            });
+        }
+        // cn for the planner from coinZ (CNS floats an item), as the plan has always built it
+        const cnFill = (pz: number, out: Float32Array): number => { let n = 0; for (const c of coinZ) { const dz = zNow(c) - pz; if (dz < 3) continue; const o = n * CNS; out[o] = c.l; out[o + 1] = c.y; out[o + 2] = dz; out[o + 3] = c.x; out[o + 4] = c.m && c.ds !== false && mtOn(c.m) ? c.m.s : 0; out[o + 5] = c.hy; out[o + 6] = c.hx; n++; } return n; };
+        function probeNames(pz: number) {
+            const n = overlap(pz, 0, 500, -1);
             for (let i = 0; i < n; i++) {
                 const c = arr.get(i), e = entOf(c);
                 if (e.L === 22) continue;
-                readBounds(c, e);
-                if (e.x1 - e.x0 < 100) out.push("L" + e.L + " " + e.n + " x" + r1(e.x0) + ".." + r1(e.x1) + " y" + r1(e.y0) + ".." + r1(e.y1) + " z" + r1(e.z0 - pz) + ".." + r1(e.z1 - pz));
+                const k2 = e.L + " " + e.n;
+                if (seenNm[k2]) continue;
+                seenNm[k2] = 1; readBounds(c, e);
+                send({ kind: "nm", L: e.L, n: e.n, x: r1((e.x0 + e.x1) / 2), y: r1(e.y0) + ".." + r1(e.y1), dz: r1(e.z0 - pz) }); e.f = -1;
             }
-            return out;
-        } catch (e) { return ["" + e]; }
+        }
+        function nearDump(pz: number): string[] {
+            try {
+                const n = overlap(pz, -40, 70, -1), out: string[] = [];
+                for (let i = 0; i < n; i++) {
+                    const c = arr.get(i), e = entOf(c);
+                    if (e.L === 22) continue;
+                    readBounds(c, e);
+                    if (e.x1 - e.x0 < 100) out.push("L" + e.L + " " + e.n + " x" + r1(e.x0) + ".." + r1(e.x1) + " y" + r1(e.y0) + ".." + r1(e.y1) + " z" + r1(e.z0 - pz) + ".." + r1(e.z1 - pz));
+                }
+                return out;
+            } catch (e) { return ["" + e]; }
+        }
+        // death (the run's frame count starts again) and the floating-origin shift (sh NaN: a jump the hook did not explain, everything dropped)
+        const reset = () => { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; mtN = 0; };
+        const shift = (sh: number) => {
+            if (sh === sh) { for (const k in cache) { cache[k].z0 += sh; cache[k].z1 += sh; } for (const k in coinCache) coinCache[k].z += sh; for (const k in pwTrack) pwTrack[k].z += sh; for (const c of coinZ) c.z += sh; }
+            else { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; } };
+        return { sense, senseCoins, cnFill, nearDump, reset, shift, nameEv, objEv, zNow, mtOn, rampSeen, seenNm, pwTrack, bxF, rpF, bxGo,
+            get nb() { return nb; }, get nr() { return nr; }, get maxAhead() { return maxAhead; }, get dropB() { return dropB; }, get tSense() { return tSense; },
+            get farAt() { return farAt; }, set farAt(v: number) { farAt = v; },
+            get coinZ() { return coinZ; }, set coinZ(v: CoinIt[]) { coinZ = v; },
+            get cextN() { return cextN; }, set cextN(v: number) { cextN = v; },
+            get coinHalfW() { return coinHalfW; }, set coinHalfW(v: number) { coinHalfW = v; } };
     }
+    const SJmain = mkSJ(false, bxF, rpF, bxGo), zNow = SJmain.zNow;
+    let SJshadow: ReturnType<typeof mkSJ> | null = null;   // SENSE_MODE 2 only
+    let csSeen = 0, csGot = 0, csX = 0, csY = 0, csAt = 0, csMissN = 0;   // coinstat
+    let csO = 0, csOGot = 0, csOX = 0, csOY = 0;   // the same for the coins in our own lane as we pass them (coinstat seenOwn, gotOwn, missXOwn, missYOwn; seen counts all three lanes)
 
     const AN = ".LRUD";
     let prevAlive = 200, prevNb = 0, prevLine = "", cutRun = 0; const prevBx = new Float32Array(MAXB * 8);
@@ -387,8 +425,8 @@ Il2Cpp.perform(() => {
     const findCi = (mh: NativePointer) => { ciTried = frame; ciTries++; const t0 = Date.now(); ciH = null;
         try { for (const o of Il2Cpp.gc.choose(findClass("SYBO.Subway.CharacterInfo"))) if ((o.handle as NativePointer).add(0x28).readPointer().equals(mh)) { ciH = o.handle as NativePointer; break; } if (!ciH) lerr("CharacterInfo", "none holds our motor"); } catch (e) { lerr("CharacterInfo", e); }
         send({ kind: "ci", f: frame, ok: !!ciH, ms: Date.now() - t0 }); };
-    let ehP: NativePointer = NULL, ehGo = "", ehNm = "";   // EntityHitThisMove as last read, its GameObject and name (looked up only when it changes)
-    let reposAmt = 0, curMotor: NativePointer = NULL, mtN = 0, ftN = 0, cjSeenF = -99, mCH: any = null, mCHp: NativePointer = NULL;
+    let ehP: NativePointer = NULL, ehGo = "", ehNm = "", ehGoP: NativePointer = NULL;   // EntityHitThisMove as last read, its GameObject and name (looked up only when it changes)
+    let reposAmt = 0, curMotor: NativePointer = NULL, cjSeenF = -99, mCH: any = null, mCHp: NativePointer = NULL;
     // everything the model takes from the game's configuration, for the cfg event; what the plan path needs is kept in live
     // the float of an AArch64 "fmov s<n>, #imm" at p + off, checked against the fabd that follows it: throws when the code is not the dumped one
     const fmovAt = (p: NativePointer, off: number): number => { const w = p.add(off).readU32() >>> 0, w2 = p.add(off + 4).readU32() >>> 0;
@@ -461,6 +499,317 @@ Il2Cpp.perform(() => {
         live.cfgDev = Object.keys(dev).filter(k => k.startsWith("cfg.")).join(",");   // the config (not the abilities, which power-ups change): wider margins while it differs
         return { info, now, bad };
     }
+    // ---- sense.so (sense.c): the world-reading layer above, in C. SENSE_MODE 0: the JS layer as before; 1: sense.so feeds the planner;
+    // 2: sense.so feeds the planner and the JS layer runs beside it as a shadow, compared (sensecmp). A failure to load or initialise it, a
+    // start-up probe that disagrees with the JS reads, or an exception in any sn_* call drops the session to 0 (senseinit). The buffers it
+    // hands over are laid out in sense.h (pinned there by _Static_assert); the offsets below are those, SN_VER must match its SN_VER
+    const SN_VER = 1, SNI_SIZE = 200, SN_EV = 120, SN_COIN = 64, SN_PROBE_OUT = 16976, SN_POBJ = 2120, SN_PCOIN = 48;
+    let senseMode = SENSE_MODE >= 0 && SENSE_MODE <= 2 ? SENSE_MODE : 0, snReady = 0;   // snReady: 0 probing, 1 boxes from C (probe steps 1-3), 2 coins too (step 4)
+    let snF: any = null, snS: NativePointer = NULL, snOut: NativePointer = NULL, snPOut: NativePointer = NULL, snMtOut: NativePointer = NULL, snNP: NativePointer = NULL;
+    let snStP: NativePointer = NULL, snPubP: NativePointer = NULL, snClP: NativePointer = NULL, snMtT: any = null, snHas6 = 0, qtiNum = -1;
+    let snProbeN = 0, snCoinProbeN = 0, snUsedF = -1, boxesC = false, farAtMain = -999, tSense = 0, snFarN = 0, snCmpN = 0, snExtN = 0;
+    const snNames: string[] = [], snJid: { [n: string]: number } = {}, snExt: { [nm: string]: number } = {};   // name_cb: full names by jid, extOf slots by short name
+    const mts: { [id: number]: Mt } = {};   // proxies of sense.so's trains (sn_mt), one per train for every reader
+    const snCause = { death: 0, mtfree: 0, trains: 0, scrO: 0, scrC: 0 }, snSeenB: any = {}, snSeenC: any = {};   // what explains a sensecmp difference (counts; last seen per kind)
+    const bxF2 = new Float32Array(MAXB * 8), rpF2 = new Float32Array(MAXR * 4), cnF2 = new Float32Array(MAXC * CNS);   // the shadow's
+    const hexD = (d: number) => "0x" + d.toString(16);   // a pointer carried as a double (below 2^53)
+    const nmOf = (jid: number) => (snNames[jid] ?? "?").split("/")[1] || "";
+    if (senseMode > 0) {
+        try { qtiNum = qti === null ? -1 : typeof qti === "number" ? qti : (qti.field("value__").value as number); } catch (e) { qtiNum = -1; }   // QueryTriggerInteraction as a number
+        try {
+            const sm = new CModule(b64(SENSE_SO));
+            (globalThis as any).__senseModule = sm;   // must stay referenced: a collected CModule unmaps its code
+            const nf = (k: string, r: NativeFunctionReturnType, a: NativeFunctionArgumentType[]) => new NativeFunction(sm[k], r, a);
+            snF = { size: nf("sn_state_size", "int", []), init: nf("sn_init", "int", ["pointer", "pointer"]), has6: nf("sn_set_has6", "void", ["pointer", "int"]),
+                probe: nf("sn_probe", "int", ["pointer", "double", "double", "int", "pointer"]), sense: nf("sn_sense", "int", ["pointer", "double", "double", "int", "int", "pointer"]),
+                coins: nf("sn_coins", "int", ["pointer", "double", "double", "int"]), cn: nf("sn_cn", "int", ["pointer", "double", "int"]), mt: nf("sn_mt", "int", ["pointer", "int", "int", "pointer"]),
+                boxOfGo: nf("sn_box_of_go", "int", ["pointer", "pointer"]), shift: nf("sn_shift", "void", ["pointer", "double"]), reset: nf("sn_reset", "void", ["pointer"]),
+                events: nf("sn_events", "pointer", ["pointer", "pointer"]), coinlist: nf("sn_coinlist", "pointer", ["pointer"]), stats: nf("sn_stats", "pointer", ["pointer"]), state: nf("sn_state", "pointer", ["pointer"]) };
+            const size = snF.size() as number;
+            if (!(size > 0 && size < (64 << 20))) throw new Error("sn_state_size " + size);
+            snS = Memory.alloc(size); snOut = Memory.alloc(32); snPOut = Memory.alloc(SN_PROBE_OUT); snMtOut = Memory.alloc(16); snNP = Memory.alloc(8);
+            // name_cb: once per new name (or per object when sense.so's name table is full): what entOf makes of the name, as flags
+            const nameCb = new NativeCallback((par: NativePointer, parLen: number, name: NativePointer, nameLen: number, L: number, _c: NativePointer, go: NativePointer, _id: number): number => {
+                try {
+                    const pn = parLen > 0 ? par.readUtf16String(parLen) || "" : "", nm0 = nameLen > 0 ? name.readUtf16String(nameLen) || "" : "";
+                    const n = pn + "/" + nm0, ramp = rampOf(pn, nm0), skip = skipOf(L, n), nm = n.split("/")[1] || "";
+                    let jid = snJid[n]; if (jid === undefined) { if (snNames.length < 8191) { jid = snNames.length; snNames.push(n); snJid[n] = jid; } else { jid = 8191; lerr("senseJid", "more than 8191 names"); } }
+                    let ext = snExt[nm]; if (ext === undefined) ext = snExt[nm] = snExtN < 1023 ? ++snExtN : 0;
+                    const w = /coin/i.test(n) ? 0 : /Token/i.test(n) ? 2 : 1, notify = /Falling/i.test(n) || /Train_Moving/i.test(n);
+                    try { SJmain.nameEv(n, L, skip, ramp, new Il2Cpp.Object(go)); } catch (e) { lerr("senseNameCb", e); }
+                    return (ramp ? 1 : 0) | (skip ? 2 : 0) | (notify ? 4 : 0) | (w << 3) | (ext << 8) | (jid << 18);
+                } catch (e) { lerr("senseNameCb", e); return -1; }
+            }, "int", ["pointer", "int", "pointer", "int", "int", "pointer", "pointer", "int"]);
+            // obj_cb: a new object of a name flagged notify (falling / moving trains: their first few logged)
+            const objCb = new NativeCallback((_c: NativePointer, go: NativePointer, jid: number): void => {
+                try { SJmain.objEv(snNames[jid] ?? "?", new Il2Cpp.Object(go)); } catch (e) { lerr("senseObjCb", e); }
+            }, "void", ["pointer", "pointer", "int"]);
+            snMtT = findClass("SYBO.Subway.MovingTrain").type.object; Il2Cpp.exports.gcHandleNew(snMtT, 1);   // pinned for good, like arr
+            const Comp = findClass("UnityEngine.Component"), Tr = findClass("UnityEngine.Transform"), Go = findClass("UnityEngine.GameObject");
+            let o6: NativePointer = NULL; try { o6 = Physics.method("OverlapBoxNonAlloc", 6).virtualAddress; } catch (e) { }
+            let clk: NativePointer = NULL; try { clk = Module.getGlobalExportByName("clock_gettime"); } catch (e) { }
+            snHas6 = qti !== null && qtiNum === 2 && !o6.isNull() ? 1 : 0;   // QueryTriggerInteraction.Collide; else the 5-argument query
+            const ini = Memory.alloc(SNI_SIZE);   // SnInit (sense.h), copied by sn_init
+            const P: [number, NativePointer][] = [[0, o6], [8, Physics.method("OverlapBoxNonAlloc", 5).virtualAddress], [16, ColliderK.method("get_bounds_Injected").virtualAddress],
+                [24, Comp.method("get_gameObject").virtualAddress], [32, Comp.method("get_transform").virtualAddress], [40, Tr.method("get_position_Injected").virtualAddress],
+                [48, Tr.method("get_parent").virtualAddress], [56, findClass("UnityEngine.Object").method("get_name").virtualAddress], [64, Go.method("get_layer").virtualAddress],
+                [72, Go.method("GetComponentInParent").overload("System.Type").virtualAddress], [80, Il2Cpp.module.getExportByName("il2cpp_gchandle_new")],
+                [88, Il2Cpp.module.getExportByName("il2cpp_gchandle_free")], [96, clk], [104, nameCb], [112, objCb], [120, arr.handle], [128, snMtT.handle as NativePointer],
+                [136, bxMem], [144, rpMem], [152, cnMem]];
+            for (const [o, p] of P) ini.add(o).writePointer(p);
+            const I: [number, number][] = [[160, ARRN], [164, snHas6], [168, qtiNum], [172, OBST_MASK], [176, MAXB], [180, MAXR], [184, MAXC], [188, CNS], [192, size], [196, SN_VER]];
+            for (const [o, v] of I) ini.add(o).writeS32(v);
+            (globalThis as any).__senseKeep = [nameCb, objCb, snS, snOut, snPOut, snMtOut, snNP, ini];   // sense.so keeps the bare addresses for the session
+            const rc = snF.init(snS, ini) as number;
+            if (rc !== 0) throw new Error("sn_init " + rc);
+            snStP = snF.stats(snS); snPubP = snF.state(snS); snClP = snF.coinlist(snS);
+            if (senseMode === 2) SJshadow = mkSJ(true, bxF2, rpF2, []);
+            send({ kind: "senseinit", ok: true, why: "init", mode: senseMode, has6: snHas6, qti: qtiNum, size });
+            if (!snHas6) send({ kind: "senseinit", ok: true, why: "qti", qti: qtiNum });
+        } catch (e) { senseMode = 0; SJshadow = null; send({ kind: "senseinit", ok: false, why: "init", err: ("" + e).slice(0, 200) }); }
+    }
+    // back to the JS layer for the rest of the session: its caches were kept (shifted, reset) all along; the far zone and the coins are read
+    // again in this very frame, and they rewrite bxMem / rpMem / cnMem. sense.so is not called again (its train handles stay: a small leak)
+    function snDown(why: string, info: any) {
+        if (senseMode === 0) return;
+        senseMode = 0; snReady = 0; SJshadow = null; SJmain.farAt = -999; coinTick = 0;
+        send(Object.assign({ kind: "senseinit", ok: false, why, f: frame }, info));
+    }
+    function snFail(fn: string, e: any) { snDown("runtime", { fn, err: ("" + e).slice(0, 200) }); }
+    function snDeath() { farAtMain = -999; snUsedF = -1; if (senseMode === 0) return; snCause.death++; try { snF.reset(snS); } catch (e) { snFail("sn_reset", e); } }
+    function snShift(sh: number) { if (sh !== sh) farAtMain = -999; if (senseMode === 0) return; try { snF.shift(snS, sh); } catch (e) { snFail("sn_shift", e); } }
+    // a proxy's mtDist: sense.so reads the train once a frame, on first use (as mtDist); after a drop to 0 the last distance stays, not showing
+    function pxDist(m: Mt): number {
+        if (m.f !== frame) { m.f = frame;
+            if (senseMode > 0 && !m.gone) { try { if ((snF.mt(snS, m.ci, frame, snMtOut) as number) === 0) { m.d = snMtOut.readDouble(); m.sh = snMtOut.add(8).readS32(); } else m.gone = true; } catch (e) { snFail("sn_mt", e); m.sh = 0; } }
+            else m.sh = 0; }
+        return m.d;
+    }
+    const pxOf = (id: number, s?: number): Mt => { let m = mts[id];
+        if (!m) { if (s === undefined) { s = 0; if ((snF.mt(snS, id, frame, snMtOut) as number) === 0) s = snMtOut.add(12).readFloat(); } m = mts[id] = { p: NULL, s, d: 0, f: -1, sh: 0, ci: id }; }
+        return m; };
+    // every event sense.so wrote in the last call, sent in the JS layer's own format (names from name_cb's jid)
+    const SN_OVF = ["", "query", "MAXC", "SNOBJ", "SNCOIN", "SNLIST"], SN_Q = ["near", "far", "coins"], SN_LERR = ["", "senseName", "senseNames", "senseTrains", "MovingTrain._speed"];
+    function snEvents(fn: string) {
+        let p: NativePointer = NULL, n = 0;
+        try { p = snF.events(snS, snNP) as NativePointer; n = snNP.readS32(); } catch (e) { snFail("sn_events", e); return; }
+        try {
+            const dv = n > 0 ? new DataView(p.readByteArray(n * SN_EV)!) : null;
+            for (let k = 0; k < n; k++) {
+                const o = k * SN_EV, kind = dv!.getInt32(o, true), jid = dv!.getInt32(o + 4, true), f = dv!.getInt32(o + 8, true);
+                const I = (j: number) => dv!.getInt32(o + 12 + 4 * j, true), D = (j: number) => dv!.getFloat64(o + 40 + 8 * j, true), nm = snNames[jid] ?? "?";
+                switch (kind) {
+                    case 1: send({ kind: "bbad", f, n: nm, tries: I(0), ok: I(1) !== 0, x: [r1(D(0)), r1(D(1))], y: [r1(D(2)), r1(D(3))], dz: [r1(D(4)), r1(D(5))] }); break;
+                    case 2: send({ kind: "bmove", f, n: nm, L: I(0), dzc: r1(D(0)), dy: r1(D(1)), y: [r1(D(2)), r1(D(3))], dz: [r1(D(4)), r1(D(5))] }); break;
+                    case 3: if (!SJmain.rampSeen[nm]) { SJmain.rampSeen[nm] = 1; send({ kind: "rampb", n: nm, x: [r1(D(0)), r1(D(1))], y: [r1(D(2)), r1(D(3))], len: r1(D(4)) }); } break;
+                    case 4: send({ kind: "cstale", f, n: nmOf(jid), x: r1(D(0)), y: r1(D(1)), dz: r1(D(2)), mt: f4(D(3)) }); break;
+                    case 5: send({ kind: "cpos", f, n: nm, bad: I(0) !== 0, b: [r1(D(0)), r1(D(1)), r1(D(2))], t: [r1(D(3)), r1(D(4)), r1(D(5))] }); break;
+                    case 6: send({ kind: "coff", f, n: nm, x: r1(D(0)), y: r1(D(1)), dz: r1(D(2)) }); break;
+                    case 7: send({ kind: "cext", f, h: [r1(D(0)), r1(D(1)), r1(D(2))], max: r1(D(3)) }); break;
+                    case 8: pxOf(I(0), D(0)); send({ kind: "mtrain", n: nm, speed: f4(D(0)), wagons: f4(D(1)), dist: r1(D(2)), show: I(1) }); break;
+                    case 9: send({ kind: "mtcoin", f, s: f4(D(0)), pred: r1(D(1)), read: r1(D(2)), d: r1(D(3)) }); break;
+                    case 10: { const k2 = "22 " + nm; if (!SJmain.seenNm[k2]) { SJmain.seenNm[k2] = 1; send({ kind: "nm", L: 22, n: nm, x: r1(D(0)), y: r1(D(1)), dz: r1(D(2)), hy: r1(D(3)) }); } break; }
+                    case 11: { const w = I(0), what = SN_OVF[w] || "sn" + w, s = ovfS[what] || (ovfS[what] = { n: 0, at: -9999 });   // repeats in one call come as one record with their count
+                        if (w === 3) snCause.scrO++; if (w === 4) snCause.scrC++;
+                        ovfG(what, w === 1 ? { q: SN_Q[I(4)], z: [r1(D(0)), r1(D(1))], depth: I(2), lost: I(3) !== 0 } : w === 2 ? { range: r1(D(2)) } : { q: SN_Q[I(4)], lost: I(3) });
+                        s.n += Math.max(1, I(1)) - 1; break; }   // after the send: its n is the first one's, as in the JS layer
+                    case 12: { const w = I(0); if (w === 3) snCause.trains++;
+                        lerr(SN_LERR[w] || "sense" + w, w === 4 ? "read " + D(0) : w === 1 ? "string length " + I(1) : w === 2 ? "name table full at " + I(1) + " names" : "train table full (" + I(1) + ")"); break; }
+                    case 13: send({ kind: "alias", f, coin: I(0), n: nm, key: hexD(D(0)), was: hexD(D(1)), now: hexD(D(2)) }); break;
+                    case 14: { snCause.mtfree++; const m = mts[I(0)]; if (m) m.gone = true; delete mts[I(0)]; send({ kind: "mtfree", f, id: I(0), p: hexD(D(0)), lastUse: D(1) }); break; }
+                    default: lerr("senseEvent", "kind " + kind);
+                }
+            }
+            const lost = snStP.add(48).readS32();   // SnStats.evLost
+            if (lost > 0) send({ kind: "senselost", f: frame, n: lost, fn });
+        } catch (e) { lerr("senseEvents", e); }
+    }
+    // the slowframe fields of sense.so's work in this frame (SnStats)
+    function snStatsInto(fb: any) {
+        fb.sm = senseMode;
+        if (snUsedF !== frame || snStP.isNull()) return;
+        try { const p = snStP; if (p.readS32() !== frame) return;
+            Object.assign(fb, { sq: p.add(4).readS32(), sr: p.add(8).readS32(), sb: p.add(12).readS32(), so: p.add(16).readS32(), sn: p.add(20).readS32(), sp: p.add(24).readS32(), sg: p.add(28).readS32(), sd: p.add(32).readS32(), sus: p.add(36).readS32(), cus: p.add(40).readS32(), qus: p.add(44).readS32() });
+        } catch (e) { lerr("senseStats", e); }
+    }
+    // ---- start-up probe (in plan frames, until it passes; at most 600 tries): the same queries from JS and from sense.so, compared
+    const eqN = (a: number, b: number) => a === b || Math.abs(a - b) < 1e-3 || (a !== a && b !== b);
+    const bndOf = (c: Il2Cpp.Object): number[] => { const bd: any = c.method("get_bounds").invoke(), ce: any = bd.field("m_Center").value, ex: any = bd.field("m_Extents").value;
+        const x = ce.field("x").value as number, y = ce.field("y").value as number, z = ce.field("z").value as number, hx = ex.field("x").value as number, hy = ex.field("y").value as number, hz = ex.field("z").value as number;
+        return [x - hx, x + hx, y - hy, y + hy, z - hz, z + hz]; };
+    function snProbe(pz: number, range: number) {
+        if (++snProbeN > 600) { snDown("probe-timeout", { step: 1 }); return; }
+        let step = 1;
+        try {
+            // 1: the near-zone query; pointers, bounds, names and layer of the first 8
+            const n = overlap(pz, -40, 360, OBST_MASK), m = Math.min(n, 8), js: any[] = []; let par = false;
+            for (let i = 0; i < m; i++) { const c = arr.get(i), go = c.method("get_gameObject").invoke() as Il2Cpp.Object;
+                const name = (go.method("get_name").invoke() as Il2Cpp.String).content || "", pr = (go.method("get_transform").invoke() as Il2Cpp.Object).method("get_parent").invoke() as Il2Cpp.Object;
+                const pn = pr.isNull() ? "" : ((pr.method("get_name").invoke() as Il2Cpp.String).content || "");
+                if (pn) par = true;
+                js.push({ p: c.handle as NativePointer, b: bndOf(c), L: go.method("get_layer").invoke() as number, pn, name }); }
+            if (n < 1 || !par) return;   // nothing to check yet: the next plan frame
+            let rc = snF.probe(snS, pz, range, 1, snPOut) as number;
+            if (rc !== 0) { snDown("probe", { step, rc }); return; }
+            if (snPOut.readS32() !== n || snPOut.add(4).readS32() !== m) { snDown("probe", { step, n: [snPOut.readS32(), n] }); return; }
+            for (let i = 0; i < m; i++) { const o = snPOut.add(16 + i * SN_POBJ), J = js[i];   // SnProbeObj
+                const b = [0, 1, 2, 3, 4, 5].map(k => o.add(8 + 8 * k).readDouble()), L = o.add(56).readS32(), pl = o.add(60).readS32(), nl = o.add(64).readS32(), al = o.add(68).readS32();
+                const pc = pl > 0 ? o.add(72).readUtf16String(pl) || "" : "", nc0 = nl > 0 ? o.add(1096).readUtf16String(nl) || "" : "";
+                if (!o.readPointer().equals(J.p) || al !== 1 || !b.every((v, k) => eqN(v, J.b[k])) || L !== J.L || pc !== J.pn || nc0 !== J.name) {
+                    snDown("probe", { step, i, c: [o.readPointer().toString(), al, b.map(r1), L, pc + "/" + nc0], js: [J.p.toString(), 1, J.b.map(r1), J.L, J.pn + "/" + J.name] }); return; } }
+            // 2: the layer-13 triggers (the query's QueryTriggerInteraction): count and pointers
+            step = 2;
+            const n2 = overlap(pz, 0, range, 1 << 13), p2: string[] = []; for (let i = 0; i < Math.min(n2, 8); i++) p2.push(arr.get(i).handle.toString());
+            rc = snF.probe(snS, pz, range, 2, snPOut) as number;
+            const c2: string[] = []; for (let i = 0; i < Math.min(snPOut.add(4).readS32(), 8); i++) c2.push(snPOut.add(16 + 8 * i).readPointer().toString());
+            if (rc !== 0 || snPOut.readS32() !== n2 || c2.join() !== p2.join()) { snDown("probe", { step, rc, n: [snPOut.readS32(), n2], c: c2.slice(0, 3), js: p2.slice(0, 3) }); return; }
+            snReady = 1; send({ kind: "senseinit", ok: true, why: "probe", step: 3, f: frame, tries: snProbeN, n, n13: n2, has6: snHas6 });
+        } catch (e) { snDown("probe", { step, err: ("" + e).slice(0, 200) }); }
+    }
+    // probe step 4 (coin frames, until there are coins): transform position and the train above the first 4 coins
+    function snProbeCoins(pz: number, range: number) {
+        if (++snCoinProbeN > 600) { snDown("probe-timeout", { step: 4 }); return; }
+        try {
+            const n = overlap(pz, 0, range, 1 << 22), m = Math.min(n, 4), js: any[] = [];
+            if (n < 1) return;
+            for (let i = 0; i < m; i++) { const c = arr.get(i), tp: any = (c.method("get_transform").invoke() as Il2Cpp.Object).method("get_position").invoke();
+                const go = c.method("get_gameObject").invoke() as Il2Cpp.Object, mo = go.method("GetComponentInParent").overload("System.Type").invoke(snMtT) as Il2Cpp.Object;
+                js.push({ p: c.handle as NativePointer, pos: [tp.field("x").value as number, tp.field("y").value as number, tp.field("z").value as number], t: !mo || mo.isNull() ? NULL : mo.handle as NativePointer }); }
+            const rc = snF.probe(snS, pz, range, 3, snPOut) as number;
+            if (rc !== 0 || snPOut.readS32() !== n || snPOut.add(4).readS32() !== m) { snDown("probe", { step: 4, rc, n: [snPOut.readS32(), n] }); return; }
+            for (let i = 0; i < m; i++) { const o = snPOut.add(16 + i * SN_PCOIN), J = js[i];   // SnProbeCoin
+                const pos = [0, 1, 2].map(k => o.add(16 + 8 * k).readDouble()), t = o.add(8).readPointer(), al = o.add(40).readS32();
+                if (!o.readPointer().equals(J.p) || al !== 1 || !pos.every((v, k) => eqN(v, J.pos[k])) || !t.equals(J.t)) {
+                    snDown("probe", { step: 4, i, c: [o.readPointer().toString(), al, pos.map(r1), t.toString()], js: [J.p.toString(), 1, J.pos.map(r1), J.t.toString()] }); return; } }
+            snReady = 2; send({ kind: "senseinit", ok: true, why: "probe", step: 4, f: frame, tries: snCoinProbeN, n });
+        } catch (e) { snDown("probe", { step: 4, err: ("" + e).slice(0, 200) }); }
+    }
+    // ---- the calls in the frame: boxes (plan frames), coins (every 6th plan, every 4th flight frame), cn (plan frames)
+    function senseNow(pz: number, range: number) {
+        if (senseMode > 0 && snReady === 0) snProbe(pz, range);
+        if (senseMode > 0 && snReady >= 1) {
+            const t0 = Date.now(); let far = 0, dropB = 0, ok = true;
+            try { snF.sense(snS, pz, range, frame, 0, snOut); snUsedF = frame;   // SnSenseOut: nb, nr, far, dropB, maxAhead
+                nb = snOut.readS32(); nr = snOut.add(4).readS32(); far = snOut.add(8).readS32(); dropB = snOut.add(12).readS32(); maxAhead = snOut.add(16).readFloat();
+                bxF.set(new Float32Array(bxMem.readByteArray(Math.max(1, nb) * 32)!)); rpF.set(new Float32Array(rpMem.readByteArray(Math.max(1, nr) * 16)!));
+            } catch (e) { ok = false; snFail("sn_sense", e); }
+            if (ok) {
+                snEvents("sn_sense");
+                if (dropB) ovfG("MAXB", { drop: dropB, kept: nb, far: r1(maxAhead) });
+                if (far) farAtMain = frame;
+                tSense = Date.now() - t0; boxesC = true;
+                if (SJshadow && far && ++snFarN % 2 === 0) snCmpBoxes(pz, range, dropB);
+                if (senseMode > 0) return;
+            }
+        }
+        SJmain.sense(pz, range); nb = SJmain.nb; nr = SJmain.nr; maxAhead = SJmain.maxAhead; tSense = SJmain.tSense; farAtMain = SJmain.farAt; boxesC = false;
+    }
+    function coinsNow(pz: number, range: number) {
+        if (senseMode > 0 && snReady === 1) snProbeCoins(pz, range);
+        if (senseMode > 0 && snReady >= 2) {
+            const t0 = Date.now(); let n = -1;
+            try { n = snF.coins(snS, pz, range, frame) as number; snUsedF = frame; } catch (e) { snFail("sn_coins", e); }
+            if (n >= 0) {
+                snEvents("sn_coins");
+                try { snCoinZ(pz, n); SJmain.cextN = snPubP.readS32(); SJmain.coinHalfW = snPubP.add(4).readFloat(); } catch (e) { snFail("sn_coinlist", e); }   // SnPub: cextN, coinHalfW
+                if (SJshadow && senseMode === 2) snCmpCoins(pz, range, Date.now() - t0);
+                if (senseMode > 0) return;
+            }
+        }
+        SJmain.senseCoins(pz, range);
+    }
+    // coinZ and pwTrack of the main context from sense.so's coin list (SnCoinOut), as senseCoins builds them
+    function snCoinZ(pz: number, n: number) {
+        const cz: CoinIt[] = [], pw = SJmain.pwTrack, dv = n > 0 ? new DataView(snClP.readByteArray(n * SN_COIN)!) : null;
+        for (let i = 0; i < n; i++) { const o = i * SN_COIN, l = dv!.getInt32(o + 40, true), mt = dv!.getInt32(o + 44, true), ds = dv!.getInt32(o + 48, true), jid = dv!.getInt32(o + 52, true);
+            const k = hexD(dv!.getUint32(o + 36, true) * 4294967296 + dv!.getUint32(o + 32, true));
+            const it: CoinIt = { l, y: dv!.getFloat64(o + 16, true), z: dv!.getFloat64(o, true), x: dv!.getFloat64(o + 8, true), m: mt >= 0 ? pxOf(mt) : null, dr: dv!.getFloat64(o + 24, true),
+                ds: ds === 1 ? true : ds === 0 ? false : undefined, hy: dv!.getFloat32(o + 56, true), hx: dv!.getFloat32(o + 60, true), k };
+            cz.push(it);
+            if (l >= 8 && zNow(it) - pz < 600) pw[k] = { n: nmOf(jid), l: l & 7, y: it.y, z: it.z, x: it.x, m: it.m, dr: it.dr, ds: it.ds, hy: it.hy, hx: it.hx };
+        }
+        SJmain.coinZ = cz;
+    }
+    function cnNow(pz: number): number {
+        if (senseMode > 0 && snReady >= 2) {
+            try { const n = snF.cn(snS, pz, frame) as number; cnF.set(new Float32Array(cnMem.readByteArray(Math.max(1, n) * CNS * 4)!)); return n; } catch (e) { snFail("sn_cn", e); }
+        }
+        const n = SJmain.cnFill(pz, cnF);
+        cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, n) * CNS * 4) as ArrayBuffer);
+        return n;
+    }
+    // ---- SENSE_MODE 2: the shadow against sense.so. Records of w floats as sets: each of A paired with an unused one of B whose fields fl all lie
+    // within tol (sorted by fl[0], searched in its window). ex: A's unpaired, ms: B's unpaired, dmax: the largest field difference of a pair
+    function snMatch(A: Float32Array, na: number, B: Float32Array, nB: number, w: number, fl: number[], tol: (o: number, f: number) => number) {
+        const srt = (X: Float32Array, n: number) => { const ix: number[] = []; for (let i = 0; i < n; i++) ix.push(i);
+            return ix.sort((p, q) => { for (const f of fl.slice(0, 3)) { const d = X[p * w + f] - X[q * w + f]; if (d) return d; } return 0; }); };
+        const ia = srt(A, na), ib = srt(B, nB), used = new Uint8Array(nB), k0 = fl[0], ex: number[] = [], ms: number[] = []; let dmax = 0;
+        for (const i of ia) { const oa = i * w, t0 = tol(oa, k0), key = A[oa + k0]; let best = -1, bd = Infinity, lo = 0, hi = ib.length;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (B[ib[mid] * w + k0] < key - t0) lo = mid + 1; else hi = mid; }
+            for (let s = lo; s < ib.length; s++) { const j = ib[s], ob = j * w; if (B[ob + k0] > key + t0) break; if (used[j]) continue;
+                let d = 0, ok = true; for (const f of fl) { const df = Math.abs(A[oa + f] - B[ob + f]); if (!(df <= tol(oa, f))) { ok = false; break; } if (df > d) d = df; }
+                if (ok && d < bd) { bd = d; best = j; } }
+            if (best >= 0) { used[best] = 1; if (bd > dmax) dmax = bd; } else ex.push(i); }
+        for (let j = 0; j < nB; j++) if (!used[j]) ms.push(j);
+        return { ex, ms, dmax };
+    }
+    const fmtRec = (X: Float32Array, i: number, w: number) => Array.from(X.subarray(i * w, i * w + w)).map(v => r1(v)).join(" ");
+    // causes of expected differences since the last compare of this kind (sensecmp exp): the counts of differences then go to exp_<name>
+    function snCauses(seen: any, keys: [string, number][]): string[] {
+        const out: string[] = []; for (const [k, v] of keys) { if (seen[k] !== undefined && seen[k] !== v) out.push(k); seen[k] = v; } return out; }
+    function snCmpSend(o: any, diff: boolean, exp: string[]) {
+        if (exp.length) { o.exp = exp; for (const k of ["miss", "extra", "bad", "cnMiss", "cnExtra"]) if (o[k]) { o["exp_" + k] = o[k]; o[k] = 0; } }
+        snCmpN++; if (snCmpN <= 200 || diff || snCmpN % 10 === 0) send(o);
+    }
+    // boxes: in a frame sense.so updated its far zone by itself, every second such frame; the shadow reads both zones afresh
+    function snCmpBoxes(pz: number, range: number, dropC: number) {
+        const J = SJshadow!; J.farAt = -999; const t1 = Date.now(); J.sense(pz, range); const msJs = Date.now() - t1;
+        const usC = snStP.add(36).readS32();   // SnStats.sus
+        const b = snMatch(bxF, nb, bxF2, J.nb, 8, [4, 0, 2, 1, 3, 5], () => 0.05), r = snMatch(rpF, nr, rpF2, J.nr, 4, [1, 0, 2], () => 0.05);
+        const first: string[] = [];
+        for (const i of b.ex) if (first.length < 3) first.push("extra box " + fmtRec(bxF, i, 8));
+        for (const j of b.ms) if (first.length < 3) first.push("miss box " + fmtRec(bxF2, j, 8));
+        for (const i of r.ex) if (first.length < 3) first.push("extra ramp " + fmtRec(rpF, i, 4));
+        for (const j of r.ms) if (first.length < 3) first.push("miss ramp " + fmtRec(rpF2, j, 4));
+        // the box of each GameObject (EntityHitThisMove): sense.so's against the shadow's nearest ones
+        const near: { [g: string]: { d: number, k: number[] } } = {};
+        for (let k = 0; k < J.nb; k++) { const d = Math.max(0, bxF2[k * 8 + 4], -bxF2[k * 8 + 5]); for (const g of J.bxGo[k] || []) { const q = near[g];
+            if (!q || d < q.d) near[g] = { d, k: [k] }; else if (d === q.d) q.k.push(k); } }
+        let goN = 0, goBad = 0;
+        for (const g in near) { goN++; let kc = -1; try { kc = snF.boxOfGo(snS, ptr(g)) as number; } catch (e) { snFail("sn_box_of_go", e); return; }
+            if (!(kc >= 0 && near[g].k.some(k => [0, 1, 2, 3, 4, 5].every(f => Math.abs(bxF[kc * 8 + f] - bxF2[k * 8 + f]) <= 0.05)))) { goBad++; if (first.length < 3) first.push("go " + g + " box " + kc); } }
+        const aheadBad = !(Math.abs(maxAhead - J.maxAhead) <= 0.05);
+        if (aheadBad && first.length < 3) first.push("maxAhead " + r1(maxAhead) + " " + r1(J.maxAhead));
+        const miss = b.ms.length + r.ms.length, extra = b.ex.length + r.ex.length, diff = miss + extra + goBad > 0 || dropC !== J.dropB || aheadBad;
+        const exp = snCauses(snSeenB, [["death", snCause.death], ["scr", snCause.scrO], ["alias", snStP.add(76).readS32()], ["rebuild", snStP.add(80).readS32()]]);
+        snCmpSend({ kind: "sensecmp", f: frame, what: "box", nb: [nb, J.nb], nr: [nr, J.nr], drop: [dropC, J.dropB], far: [r1(maxAhead), r1(J.maxAhead)], miss, extra, go: goBad + "/" + goN,
+            dmax: f4(Math.max(b.dmax, r.dmax)), first, msJs, usC }, diff, exp);
+    }
+    // coins: in every coin frame of sense.so, right after it (the shadow keeps its own fresh / stale history only so); the lists by collider, then cn
+    function snCmpCoins(pz: number, range: number, msC: number) {
+        const J = SJshadow!; const t1 = Date.now(); J.senseCoins(pz, range); const msJs = Date.now() - t1;
+        for (const k in J.pwTrack) delete J.pwTrack[k];   // nothing reads the shadow's
+        const usC = snStP.add(40).readS32(), cz = SJmain.coinZ, jz = J.coinZ, jm: { [k: string]: CoinIt } = {}, inC: any = {}, first: string[] = [];
+        const desc = (c: CoinIt) => c.k + " l" + c.l + " x" + r1(c.x) + " y" + r1(c.y) + " dz" + r1(c.z - pz) + (c.m ? " mt" : "");
+        for (const c of jz) if (c.k) jm[c.k] = c;
+        let miss = 0, extra = 0, bad = 0, dmax = 0;
+        for (const c of cz) { const j = jm[c.k!]; inC[c.k!] = 1;
+            if (!j) { extra++; if (first.length < 3) first.push("extra " + desc(c)); continue; }
+            const d = Math.max(Math.abs(c.x - j.x), Math.abs(c.y - j.y), Math.abs(c.z - j.z), Math.abs((c.dr || 0) - (j.dr || 0)), Math.abs(c.hy - j.hy), Math.abs(c.hx - j.hx));
+            if (d > dmax || d !== d) dmax = d;
+            if (!(d <= 0.05) || c.l !== j.l || !c.m !== !j.m || c.ds !== j.ds) { bad++; if (first.length < 3) first.push("diff " + desc(c) + " | " + desc(j)); } }
+        for (const j of jz) if (!inC[j.k!]) { miss++; if (first.length < 3) first.push("miss " + desc(j)); }
+        let ncC = 0; try { ncC = snF.cn(snS, pz, frame) as number; } catch (e) { snFail("sn_cn", e); return; }
+        const cC = ncC > 0 ? new Float32Array(cnMem.readByteArray(ncC * CNS * 4)!) : new Float32Array(0), ncJ = J.cnFill(pz, cnF2);
+        const m = snMatch(cC, ncC, cnF2, ncJ, CNS, [2, 3, 1, 0, 4, 5, 6], (o, f) => f === 2 && cC[o + 4] ? 1.0 : 0.05);   // dz of an item on a train: 1.0
+        for (const i of m.ex) if (first.length < 3) first.push("extra cn " + fmtRec(cC, i, CNS));
+        for (const j of m.ms) if (first.length < 3) first.push("miss cn " + fmtRec(cnF2, j, CNS));
+        const cextC = snPubP.readS32(), hwC = snPubP.add(4).readFloat(), extBad = cextC !== J.cextN || !(Math.abs(hwC - J.coinHalfW) <= 1e-4);
+        const diff = miss + extra + bad + m.ex.length + m.ms.length > 0 || extBad;
+        const exp = snCauses(snSeenC, [["death", snCause.death], ["scr", snCause.scrC], ["mtfree", snCause.mtfree], ["trains", snCause.trains], ["alias", snStP.add(76).readS32()], ["rebuild", snStP.add(84).readS32()]]);
+        snCmpSend({ kind: "sensecmp", f: frame, what: "coin", nl: [cz.length, jz.length], nc: [ncC, ncJ], miss, extra, bad, cnMiss: m.ms.length, cnExtra: m.ex.length,
+            dmax: f4(Math.max(dmax, m.dmax)), cext: [cextC, J.cextN], chw: [f4(hwC), f4(J.coinHalfW)], first, msJs, msC, usC }, diff, exp);
+    }
     // Hooks. The replacement callbacks are kept alive by this script until it is destroyed: if only the Interceptor owned
     // them, reverting a hook freed its callback while the game's main thread could already be entering it (Update runs
     // 60 times a second) and the game crashed inside frida-agent at the end of a run (seen twice).
@@ -483,15 +832,15 @@ Il2Cpp.perform(() => {
             if (!active || state === "Death") {
                 if (!dead) {
                     dead = true;
-                    if (frame > 0) send({ kind: "death", f: frame, state, active, hist: hist.slice(-26), near: nearDump(lastPz) });
+                    if (frame > 0) send({ kind: "death", f: frame, state, active, hist: hist.slice(-26), near: SJmain.nearDump(lastPz) });
                     frame = 0; lastAct = -99; hist.length = 0; pend = null; pred = null; predOld = null; lastUF = -99; slowPend = null; halt = false; forcePlan = "";
                     // the clocks below count frames and frame starts again from 0: a value left from the last run would hold for most of the next one
                     lossF = boardOffF = boardTry = walletTried = boardSkipF = lastKill = rejF = reviveF = -9999; rejStuck = false; holdK = null; lastLane = -999; lastDirA = 0; boardFails = 0; walletN = -1; boardRetryOk = false; ownF = planF = -9; planFc = ""; lastFB = null; zStill = 0; prevFz = NaN;
                     sfN = 0; cjLaunchF = -99; live.magOn = false; flyPw = flyPwGot = ""; if (!sneakers) sneakOnAt = -9999;   // pw.ev and the slowframe cap are per run too
-                    for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k];
-                    farList = []; farAt = -999; coinZ = []; prevAlive = 200; cutRun = 0; tgt = 0;
+                    SJmain.reset(); if (SJshadow) SJshadow.reset(); snDeath();   // the world caches (moving trains stay known)
+                    prevAlive = 200; cutRun = 0; tgt = 0;
                     cfgLogged = false; live.cfgF = -9999; ciTries = 0; ciTried = pecTried = -9999;   // the next run logs its own cfg; the heap scans space each other by these
-                    live.errs = {}; mtN = 0;   // read errors are per run: a run's cfg shows only its own
+                    live.errs = {};   // read errors are per run: a run's cfg shows only its own
                 }
                 return ret;
             }
@@ -555,8 +904,7 @@ Il2Cpp.perform(() => {
                 // and the cached bounds move with it. The sign is the one the runner's own jump shows; a jump that fits neither, or one the hook did
                 // not see (a teleport), drops the caches as before
                 const moved = pz - lastPz, sh = reposAmt === 0 ? NaN : Math.abs(moved + reposAmt) < 60 ? -reposAmt : Math.abs(moved - reposAmt) < 60 ? reposAmt : NaN;
-                if (sh === sh) { for (const k in cache) { cache[k].z0 += sh; cache[k].z1 += sh; } for (const k in coinCache) coinCache[k].z += sh; for (const k in pwTrack) pwTrack[k].z += sh; for (const c of coinZ) c.z += sh; }
-                else { for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k]; farList = []; farAt = -999; coinZ = []; }
+                SJmain.shift(sh); if (SJshadow) SJshadow.shift(sh); snShift(sh);
                 send({ kind: "origin", f: frame, from: r1(lastPz), to: r1(pz), by: reposAmt !== 0 ? "event" : "jump", amount: r1(reposAmt), kept: sh === sh ? r1(sh) : false }); reposAmt = 0; obsWhy = "origin"; pred = null; predOld = null;
             }
             const dzTick = pz - lastPz;   // forward travel since the last pass, taken before lastPz moves (the flight branch read pz - lastPz after it: always 0)
@@ -673,7 +1021,7 @@ Il2Cpp.perform(() => {
             // the runner as the flight starts (within the same 10 frames, in z); it counts if the flight was a jetpack's (flyMode, LastFlightMode
             // +0xf4: 1), not a headstart's. Items passed in a flight are flushed only after it, together
             if (state === "CustomJumping" && !sneakJump && prevState !== "CustomJumping") cjLaunchF = frame;
-            if (state === "Flying" && prevState !== "Flying") { flyPw = ""; let best = 10 * dtfLast * Math.max(vzNow, 1); for (const k in pwTrack) { const p = pwTrack[k], d = Math.abs(zNow(p) - pz); if (p.n === "Jetpack" && d <= best) { best = d; flyPw = k; } } }
+            if (state === "Flying" && prevState !== "Flying") { flyPw = ""; let best = 10 * dtfLast * Math.max(vzNow, 1); for (const k in SJmain.pwTrack) { const p = SJmain.pwTrack[k], d = Math.abs(zNow(p) - pz); if (p.n === "Jetpack" && d <= best) { best = d; flyPw = k; } } }
             if (prevState === "Flying" && state !== "Flying") { flyPwGot = flyMode === 1 ? flyPw : ""; flyPw = ""; }
             prevState = state;
             // CharacterInfo (power-ups, stumble) is found by a heap scan of ~40 ms: never on a plan frame nor on findPec's, at most 3 tries a run
@@ -712,7 +1060,7 @@ Il2Cpp.perform(() => {
                 prevAlive = 200; cutRun = 0; if (frame > flyHold) tgt = chgF && tlF >= -1 && tlF <= 1 ? tlF : Math.max(-1, Math.min(1, Math.round(px / 20)));
                 prevGrounded = false; lastTickF = -9;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
-                if (coinTick++ % 4 === 0) senseCoins(pz, 700);
+                if (coinTick++ % 4 === 0) coinsNow(pz, 700);
                 // forward speed: the flight speed in a flight (jetpack 2 x ForwardSpeedTarget, headstart 400/550/700), the run speed on the roof
                 const vzF = vzNow > 1 ? vzNow : dzTick / dtfLast;
                 // a lane change up here is as long as GetLaneChangeDuration (0x1f4922c: abilities' LaneChangeDuration / max(1, Velocity.z / MinSpeed))
@@ -732,7 +1080,7 @@ Il2Cpp.perform(() => {
                 // the flight ends at the landing point (the jetpack's coins end there too: JetpackCoinSpawner MoveNext 0x1fc2ae0): no coin past it counts, and
                 // no change is begun that would still be under way when the fall starts (at most half a pass late: the press waits for the pass nearest to d1)
                 const passZ = 3 * vzF * dtfLast, remain = state === "Flying" && land > pz ? land - pz : 1e9, dEnd = remain - D - passZ / 2;
-                const fc: number[] = []; for (const c of coinZ) { const dz = zNow(c) - pz; if (dz > 4 && dz < 420 && dz < remain && Math.abs(c.y - py) < 30 && (c.l >= 8 || !live.magOn)) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
+                const fc: number[] = []; for (const c of SJmain.coinZ) { const dz = zNow(c) - pz; if (dz > 4 && dz < 420 && dz < remain && Math.abs(c.y - py) < 30 && (c.l >= 8 || !live.magOn)) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
                 const xAt = (dz: number, d1: number, l1: number, d2: number, l2: number) => {
                     if (dz < a0) return x0 + (xt - x0) * (dz / Math.max(1, a0));
                     if (dz < d1) return xt;
@@ -861,15 +1209,15 @@ Il2Cpp.perform(() => {
             prevGrounded = grounded;
             const cur = Math.max(-1, Math.min(1, Math.round(px / 20)));
             const range = Math.min(2600, speed * stepDt * 200 + 60);   // the planner's horizon (200 steps) and some
-            stage = "sense"; sense(pz, range); stage = "coins";
+            stage = "sense"; senseNow(pz, range); stage = "coins";
             const tA = Date.now();
-            if (coinTick++ % 6 === 0) senseCoins(pz, Math.min(range, 1200));
+            if (coinTick++ % 6 === 0) coinsNow(pz, Math.min(range, 1200));
             const tB = Date.now();
             nc = 0;
             // every coin we pass: was the runner where the coin was? Summed up twice a minute, with a sample of the misses
             // the game's pickup ray (planner.c, PICK): from half the abilities' ColliderHeight over the feet, the item's own half-height and half-width around it
             const rayY = py + (live.collH > 0 ? live.collH : 9) / 2;
-            for (const c of coinZ) {
+            for (const c of SJmain.coinZ) {
                 if (c.l >= 8 || (c as any).done || zNow(c) - pz > 6) continue;
                 (c as any).done = 1; csSeen++;
                 const okX = Math.abs(px - c.x) < (c.hx || 6.5), okY = Math.abs(c.y - rayY) < (c.hy || 10);
@@ -880,12 +1228,11 @@ Il2Cpp.perform(() => {
             // a power-up we pass: geo, the runner inside the pickup ray as it passes; ev, the game started what the pickup starts (a pogo stick or super
             // sneakers within the 10 frames before, a tolerance: the stick is taken a few frames before it is passed and the launch has lifted the
             // runner over it by then; a jetpack: the one that started the last jetpack flight, above). own: it was in our lane
-            for (const k in pwTrack) { const p = pwTrack[k]; if (zNow(p) <= pz) { const pl = Math.max(0, Math.min(2, Math.round(px / 20) + 1)), geo = Math.abs(px - p.x) < (p.hx || 6.5) && Math.abs(p.y - rayY) < (p.hy || 10);
+            for (const k in SJmain.pwTrack) { const p = SJmain.pwTrack[k]; if (zNow(p) <= pz) { const pl = Math.max(0, Math.min(2, Math.round(px / 20) + 1)), geo = Math.abs(px - p.x) < (p.hx || 6.5) && Math.abs(p.y - rayY) < (p.hy || 10);
                 const ev = p.n === "Pogostick" ? frame >= cjLaunchF && frame - cjLaunchF <= 10 : p.n === "SuperSneakers" ? frame >= sneakOnAt && frame - sneakOnAt <= 10 : p.n === "Jetpack" ? k === flyPwGot : false;
                 if (k === flyPwGot) flyPwGot = "";
-                send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), hy: r1(p.hy), mt: p.m ? f4(p.m.s) : 0, own: p.l === pl, geo, ev, got: geo || ev }); delete pwTrack[k]; } }
-            for (const c of coinZ) { const dz = zNow(c) - pz; if (dz < 3) continue; const o = nc * CNS; cnF[o] = c.l; cnF[o + 1] = c.y; cnF[o + 2] = dz; cnF[o + 3] = c.x; cnF[o + 4] = c.m && c.ds !== false && mtOn(c.m) ? c.m.s : 0; cnF[o + 5] = c.hy; cnF[o + 6] = c.hx; nc++; }
-            cnMem.writeByteArray(cnF.buffer.slice(0, Math.max(1, nc) * CNS * 4) as ArrayBuffer);
+                send({ kind: "pw", f: frame, n: p.n, l: p.l, y: r1(p.y), pl, py: r1(py), hy: r1(p.hy), mt: p.m ? f4(p.m.s) : 0, own: p.l === pl, geo, ev, got: geo || ev }); delete SJmain.pwTrack[k]; } }
+            nc = cnNow(pz);   // cn for the planner (cnF, cnMem)
             // runner state for the simulation
             if (!changing || Math.abs(px - tgt * 20) > 21) tgt = cur;
             // the game's own target lane (LaneStateInfo: int at motor+0x11c, lane units): after a side or corner hit the game turns the
@@ -985,7 +1332,7 @@ Il2Cpp.perform(() => {
             stF[20] = NOPICK ? 1 : 0;
             // turning a lane change back: allowed by the game after config.MinimumTravelBeforeAllowingLaneChange of forward travel (motor+0x118 counts it)
             if (minTravel === -2) { minTravel = -1; try { const v = motor.handle.add(0xa8).readPointer().add(0x44).readFloat(); if (v >= 0 && v < 500) minTravel = v; } catch (e) { } send({ kind: "mintravel", v: minTravel }); }
-            stF[23] = coinHalfW > 0 ? coinHalfW + (live.capR > 0 ? live.capR : 2.0) + 0.7 : 0;   // coin collider half-width + runner radius (the capsule's, 2.0 if not read) + margin
+            stF[23] = SJmain.coinHalfW > 0 ? SJmain.coinHalfW + (live.capR > 0 ? live.capR : 2.0) + 0.7 : 0;   // coin collider half-width + runner radius (the capsule's, 2.0 if not read) + margin
             stF[21] = minTravel; stF[22] = 0; if (changing) { try { const tv = motor.handle.add(0x118).readFloat(); if (tv >= 0 && tv < 5000) stF[22] = tv; } catch (e) { } }
             // read from the game, for the planner and for the offline replay (layout: tests/st_format.h; 0 = not read). [49] is set with the jump curve above
             stF[24] = dtMed; stF[25] = tScale; stF[26] = stF[27] = stF[28] = stF[29] = 0;
@@ -1031,9 +1378,10 @@ Il2Cpp.perform(() => {
                 if (p.isNull()) ehP = NULL;
                 else { stF[71] += 2; let fresh = false;
                     if (!p.equals(ehP)) { ehP = p; ehGo = ""; ehNm = ""; fresh = true;
-                        try { const c = new Il2Cpp.Object(p), go = c.method("get_gameObject").invoke() as Il2Cpp.Object; ehGo = go.handle.toString(); ehNm = c.class.name + ":" + ((go.method("get_name").invoke() as Il2Cpp.String).content || ""); } catch (e) { lerr("EntityHitThisMove", e); } }
+                        try { const c = new Il2Cpp.Object(p), go = c.method("get_gameObject").invoke() as Il2Cpp.Object; ehGo = go.handle.toString(); ehGoP = go.handle as NativePointer; ehNm = c.class.name + ":" + ((go.method("get_name").invoke() as Il2Cpp.String).content || ""); } catch (e) { lerr("EntityHitThisMove", e); } }
                     let k = -1, bd = 1e9;   // several boxes of one GameObject: the one nearest to the runner in z
-                    if (ehGo) for (let i = 0; i < nb; i++) if (bxGo[i] && bxGo[i].indexOf(ehGo) >= 0) { const d = Math.max(0, bxF[i * 8 + 4], -bxF[i * 8 + 5]); if (d < bd) { bd = d; k = i; } }
+                    if (ehGo && boxesC) { try { k = snF.boxOfGo(snS, ehGoP) as number; } catch (e) { snFail("sn_box_of_go", e); k = -1; } }   // the boxes came from sense.so
+                    else if (ehGo) for (let i = 0; i < nb; i++) if (bxGo[i] && bxGo[i].indexOf(ehGo) >= 0) { const d = Math.max(0, bxF[i * 8 + 4], -bxF[i * 8 + 5]); if (d < bd) { bd = d; k = i; } }
                     if (k >= 0) stF[70] = k + 1; else stF[71] += 4;
                     if (fresh) send({ kind: "ehit", f: frame, p: p.toString(), ent: ehNm, box: k, bx: k >= 0 ? Array.from(bxF.subarray(k * 8, k * 8 + 6)).map(r1) : null, x: r1(px), lane: [chgG, tlG, f4(srcG)] }); } }
             catch (e) { stF[70] = stF[71] = 0; lerr("EntityHitThisMove", e); }
@@ -1071,13 +1419,13 @@ Il2Cpp.perform(() => {
             // the search's own report (planner.c, out[30..33]): boxes a full step list left out, the step the time budget stopped it at, the passes run
             const lcapD = outMem.add(120).readS32(), cut = outMem.add(124).readS32(), passes = outMem.add(128).readS32(), usP = outMem.add(132).readS32();
             if (usP >= 0) { usAcc += usP; usN++; if (usP > usMax) usMax = usP; }
-            Object.assign(fb, { pre: t0 - hT0, rd: tA - t0, sense: tSense, far: farAt === frame ? 1 : 0, coins: tB - tA, state: tS - tB, plan: tC - tS, us: usP, F: forced || undefined, tc: tC - hT0 });   // rd: the reads up to the coins, sense among them; post: tC to the end
+            Object.assign(fb, { pre: t0 - hT0, rd: tA - t0, sense: tSense, far: farAtMain === frame ? 1 : 0, coins: tB - tA, state: tS - tB, plan: tC - tS, us: usP, F: forced || undefined, tc: tC - hT0 });   // rd: the reads up to the coins, sense among them; post: tC to the end
             // stopped by the budget: "alive" is as far as the search got (quick pass cut: the steps searched; full pass cut past the quick pass's dead end).
             // Not a dead end: no board, no surprise / doom, prevAlive kept. A quick pass that ran to its end and found a dead end the cut full pass
             // never got past (passes 3) is one: it counts. And at most 3 plans in a row: a budget that keeps cutting must not hold the board back to the crash
             cutRun = cut > 0 && passes !== 3 ? cutRun + 1 : 0;
             const lowerBound = cutRun > 0 && cutRun <= 3;
-            if (lcapD > 0) ovf("LCAP", { drop: lcapD, nb });
+            if (lcapD > 0) ovfG("LCAP", { drop: lcapD, nb });
             planF = frame; planFc = forced; if (passes >= 2 || tC - tB >= 12) slowPend = { kind: "slowplan", f: frame, ms: tC - tB, us: usP, passes, cut, alive: outMem.add(4).readS32(), budget: r1(stF[54]), nb };   // logged next frame with that frame's time
             mode += (cut ? " CUT@" + cut + (passes === 3 ? "q" : "") : passes >= 2 ? " FULL" + (passes === 4 ? "q" : "") : "") + (obs ? " OBS:" + obs : "") + (forced ? " F:" + forced : "") + driftS;
             stage = "after";
@@ -1184,7 +1532,7 @@ Il2Cpp.perform(() => {
             if (frame % 30 === 0) { send({ kind: "tick", f: frame, z: r1(pz), y: r1(py), v: r1(speed), acc: stF[64] > 0 ? f4(stF[65]) : -1, ms: r1(msAcc / Math.max(1, plans)), msMax, part: r1(msS / Math.max(1, plans)) + "/" + r1(msC / Math.max(1, plans)) + "/" + r1(msP / Math.max(1, plans)), us: usN ? Math.round(usAcc / usN) : -1, usMax, s: line, guard: { conf: confN, rej: rejN, drift: driftN, driftFr, driftQ: driftQN, zdrift: zDriftN, forced: forcedN, dtAfter: f4(dtAfterMax), dtDev: dtDevN, dtF: dtFN, gBy: gByN, ownLong: ownLongN, hold: holdN, slack: stF[55], board: bAvail || "ready", boards: walletN } }); msAcc = 0; plans = 0; msMax = 0; msS = 0; msC = 0; msP = 0; usAcc = usN = usMax = 0; confN = rejN = driftN = driftFr = driftQN = zDriftN = forcedN = ownLongN = holdN = dtDevN = dtFN = gByN = 0; dtAfterMax = 0; }
         } catch (e) { send({ kind: "err", e: stage + ": " + ("" + e).slice(0, 300) }); }
         finally {   // every way out of a frame that counted: its own time (ownF/ownMs for a plan or a heap scan) and the parts for slowframe
-            if (fb) { fb.ms = Date.now() - hT0; if (fb.own) { ownF = frame; ownMs = fb.ms; } if (fb.tc !== undefined) { fb.post = fb.ms - fb.tc; delete fb.tc; } delete fb.own; lastFB = fb; } }
+            if (fb) { snStatsInto(fb); fb.ms = Date.now() - hT0; if (fb.own) { ownF = frame; ownMs = fb.ms; } if (fb.tc !== undefined) { fb.post = fb.ms - fb.tc; delete fb.tc; } delete fb.own; lastFB = fb; } }
         return ret;
     });
     // Hits that do not end the run (bush, barrier clipped, train side, kerb) go through CharacterStumble.Stumble;
@@ -1202,7 +1550,7 @@ Il2Cpp.perform(() => {
         hook(mOff, function (this: any, ...a: any[]) { if (!stopping) { const dur = frame - boardAt; boardOn = false; boardOffF = frame;
             /* a crash broke it: that is the death the board saved us from. Known from the game's own revive (HandleRevive, hooked below; report
                board-duration-const); only when that hook is missing, the old guess: off before 1700 frames, right after a Kill */
-            if (revHooked ? frame - reviveF < 15 : dur < 1700 && frame - lastKill < 15) { boardDeaths++; send({ kind: "boarddeath", f: frame, z: r1(lastPz), dur, n: boardDeaths, hist: hist.slice(-26), near: nearDump(lastPz) }); } else send({ kind: "board", on: false, f: frame, dur, crash: frame - lastKill < 15 }); }
+            if (revHooked ? frame - reviveF < 15 : dur < 1700 && frame - lastKill < 15) { boardDeaths++; send({ kind: "boarddeath", f: frame, z: r1(lastPz), dur, n: boardDeaths, hist: hist.slice(-26), near: SJmain.nearDump(lastPz) }); } else send({ kind: "board", on: false, f: frame, dur, crash: frame - lastKill < 15 }); }
             return (mOff as any).bind(this).invoke(...a); });
     } catch (e) { send({ kind: "err", e: "board hook " + ("" + e).slice(0, 200) }); }
     // AutoRevivePowerEffect.HandleRevive(owning) 0x25c4954: every auto-revive effect hears the event, the one that takes the crash is the owning
@@ -1266,7 +1614,7 @@ Il2Cpp.perform(() => {
                 if (stopping) return (m as any).bind(this).invoke(...args);
                 try {
                     let near: string[] = [];
-                    near = nearDump(lastPz);
+                    near = SJmain.nearDump(lastPz);
                     if (m.name === "Kill") lastKill = frame;
                     send({ kind: m.name === "Kill" ? "kill" : "stumble", f: frame, z: r1(lastPz), pos: "x" + r1(lastPx) + " y" + r1(lastPy), args: args.map(a => describe(a).slice(0, 400)), imp: impactOf(curMotor), eh: ehOf(curMotor), s: line, near });
                 } catch (e) { }
