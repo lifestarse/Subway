@@ -748,7 +748,9 @@ Il2Cpp.perform(() => {
                     s -= 0.3 + d1 * 0.0005;   // a move has to pay for itself; of equal ones the earlier
                     if (s > best + 0.01) { best = s; bD = d1; bL = l1; } }
                 flyInfo = "coins " + cnt.map(r1).join("/") + " stay" + r1(stay) + " best" + r1(best) + (bD < 1e8 ? " " + (bL > tgt ? "R" : "L") + "@" + Math.round(bD) : "") + " lc" + r1(D) + (remain < 1e8 ? " land" + r1(remain) : "");
-                // steering only in level flight / on the high roof: a lane change begun while dropping out of a flight was still under way when planning resumed.
+                // steering only in level flight / on the high roof / at the top of a pogo-stick jump: a lane change begun while dropping out of a flight was still under way when planning resumed.
+                // Pogo: its coin arc ends in a power-up at y ~162 (the apex). Planning resumes only at Falling (the apex), too late to change lanes
+                // for it (live2 f5850, f9516, f13608: seen here as best L@0 / R@30 / L@25, missed), so the change is pressed from up here.
                 // Pressed on the pass nearest to d1 (the next one is passZ further). While a change is under way ChangeLane 0x1f49468 refuses a press
                 // (CanChangeLane 0x1f49060): the same way ((TargetLane - SourceLanePosition) x dir >= 0), and the other way until RunDistanceWhileLaneChanging
                 // (+0x118) reaches config.MinimumTravelBeforeAllowingLaneChange (cfg +0x44, minTravel). A refused press is not dropped: the input controller keeps
@@ -756,7 +758,7 @@ Il2Cpp.perform(() => {
                 const sameDir = chgF !== 0 && (tlF - srcF) * (bL > tgt ? 1 : -1) >= 0;
                 const noopF = chgF !== 0 && !sameDir && Math.abs(px - tlF * 20) >= 0.01 && revTarget(srcF, px / 20, bL > tgt ? 1 : -1) === tlF;   // a turn-back that would change nothing (revTarget)
                 let revEarly = false; if (chgF !== 0 && !sameDir && minTravel >= 0) { try { revEarly = mhF.add(0x118).readFloat() < minTravel; } catch (e) { lerr("flyTravel", e); } }
-                if ((state === "Flying" || state === "Running") && bD < passZ / 2 && Math.abs(px - tgt * 20) < 2 && !sameDir && !noopF && !revEarly && frame - lastAct >= 4 && inOK && !obs) {
+                if ((state === "Flying" || state === "Running" || (state === "CustomJumping" && !sneakJump)) && bD < passZ / 2 && Math.abs(px - tgt * 20) < 2 && !sameDir && !noopF && !revEarly && frame - lastAct >= 4 && inOK && !obs) {
                     const dirA = bL > tgt ? "R" : "L";
                     const pq = mkPend(dirA === "L" ? 1 : 2, "fly", state);
                     this.method("OnInputAction").invoke(ACT[dirA]); lastAct = frame; lastLane = frame; lastDirA = dirA === "L" ? 1 : 2;
