@@ -421,6 +421,19 @@ int main() {
       /* coins along all three lanes at running height (too long to jump), open track: only the line between two lanes is free */
       { float c2[60 * 4]; int n2 = 0, l; for (l = 0; l < 3; l++) for (i = 0; i < 20; i++) { c2[n2 * 4] = l; c2[n2 * 4 + 1] = 3; c2[n2 * 4 + 2] = 150 + i * 15; c2[n2 * 4 + 3] = (l - 1) * 20.0f; n2++; }
         sa[20] = 1; sa[8] = 150; runc("coin rows in all lanes, NO PICKUPS (between lanes)", b, 1, c2, 60, sa); sa[21] = -1; runc("same, turning back not allowed", b, 1, c2, 60, sa); } }
+    { /* Magnet (st[72], format 73): plain coins leave the plan. With a line of coins in the next lane and a power-up in ours, the
+         plan must be the one with no plain coins at all (same first action, score and presses) */
+      float sm[24] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99}; float cn[21 * 4]; int i, a[64], n, ok;
+      float b[] = {-8.5f, 8.5f, 1.2f, 29.2f, 900, 1000, 0, 0}, *p;
+      for (i = 0; i < 20; i++) { cn[i * 4] = 2; cn[i * 4 + 1] = 3; cn[i * 4 + 2] = 100 + i * 15; cn[i * 4 + 3] = 20; }
+      cn[80] = 1 + 8; cn[81] = 7; cn[82] = 200; cn[83] = 0;
+      int *out = (int *)work;
+      p = padN(sm, 24); p[72] = 1; memset(work, 0, 2 << 20); plan(b, 1, 0, 0, cn, 21, p, work); n = 5 + 2 * out[3]; for (i = 0; i < n && i < 64; i++) a[i] = out[i];
+      p = padN(sm, 24); memset(work, 0, 2 << 20); plan(b, 1, 0, 0, cn + 80, 1, p, work); ok = 1; for (i = 0; i < n && i < 64; i++) if (a[i] != out[i]) ok = 0;
+      printf("magnet: coins worth nothing        act=%c score=%.1f  %s\n", AN[a[0]], a[4] / 10.0, ok ? "ok" : "FAIL");
+      p = padN(sm, 24); memset(work, 0, 2 << 20); plan(b, 1, 0, 0, cn, 21, p, work);
+      printf("magnet off: same coins             act=%c score=%.1f  %s\n", AN[out[0]], out[4] / 10.0, out[4] > a[4] ? "ok" : "FAIL");
+      if (!ok || !(out[4] > a[4])) { printf("magnet check FAILED\n"); return 1; } }
     /* lane lc ldir y vy air dive roll speed grav v0 canAct dt */
     float st[20] = {1, 0, 0, 0.2f, 0, 0, 0, 0, 200, 200, 89.44f, 1, 0.05f, 90, 0, 0, 99};
     { float b[] = {-9.4f, 9.4f, -0.4f, 11.6f, 300, 302, 0, 0}; run("jump blocker @300", b, 1, 0, 0, st); }

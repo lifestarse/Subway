@@ -313,6 +313,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
         /* lane + 8: a power-up or token, worth far more than a coin and matched by its real height */
         if (l >= 8) { if (npw < 8 && q[2] >= 0 && si < STEPS && (l & 7) <= 2) { pwS[npw] = si; pwY[npw] = q[1]; pwX[npw] = q[3]; pwHY[npw] = hy; pwHX[npw] = hx; pwW[npw] = l >= 16 ? 8.0f : 30.0f; npw++; } continue; }
         if (q[2] < 0 || si >= STEPS || l < 0 || l > 2) continue;
+        if (st[72] > 0.5f) continue;   /* Magnet active (format 73): the coins come to the runner anyway, a plain coin is worth nothing to the plan */
         if (hy > chy) { chy = hy; } if (hx > chx) { chx = hx; }
         /* coins keep their real place: lines that cross from lane to lane and arcs that follow a jump are only
            collected where the runner really is (two bins "low/high per lane" missed both kinds) */

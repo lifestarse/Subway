@@ -4,7 +4,7 @@
    When st grows: raise ST_MAX, add the new fields' "not known" values here, and raise ST_N in bot.ts to match. */
 #ifndef ST_FORMAT_H
 #define ST_FORMAT_H
-#define ST_MAX 72   /* 0 lane 1 lc 2 ldir 3 y 4 vy 5 air 6 dive 7 roll 8 speed 9 grav 10 v0 11 canAct 12 dt 13 diveV 14 forgiving steps left (any airborne state)
+#define ST_MAX 73   /* 0 lane 1 lc 2 ldir 3 y 4 vy 5 air 6 dive 7 roll 8 speed 9 grav 10 v0 11 canAct 12 dt 13 diveV 14 forgiving steps left (any airborne state)
                      15 phase in the fitted sneakers table (old snaps; 0 since the curve tables, cin) 16 steps since lane change 17 its dir 18 sneakers steps 19 normal v0 20 no-pickups
                      21 min travel before a turn-back 22 travel so far 23 coin pickup half-width (logged; the planner takes cn's own sizes, format 68)
                      -- format 52: read from the game's objects, 0 = not read (the planner keeps its own number) --
@@ -38,7 +38,9 @@
                         4 the lane change in progress began on a ramp (LaneStateInfo.StartedOnRamp, motor+0x130)
                      -- format 72: EntityHitThisMove (LaneStateInfo, motor+0x128; planner.c, eh) --
                      70 the box (index in bx + 1) on whose collider's GameObject sits the entity the game ignores side and corner hits of until the
-                        next accepted lane-change press (0 = none, not read, or no such box in bx) 71 flags: 1 = read, 2 the field is set, 4 set but no box in bx (logged only) */
+                        next accepted lane-change press (0 = none, not read, or no such box in bx) 71 flags: 1 = read, 2 the field is set, 4 set but no box in bx (logged only)
+                     -- format 73 --
+                     72 1 = the Magnet power is active (status 1): plain coins are left out of the plan, power-ups and tokens stay (0 = not active or not read) */
 static const float ST_DEF[ST_MAX] = { 0 };   /* defaults for fields at index >= the logged length (only ever used from ST_V0 on): all 0, which every field from 24 on reads as "not read" */
 #define ST_V0 24  /* the oldest format replayed: snaps of the run of 2026-12-09 */
 /* copies a logged st into a full-length one, padding what an older format lacks */

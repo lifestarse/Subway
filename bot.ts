@@ -56,7 +56,7 @@ Il2Cpp.perform(() => {
     let cm: any = null, how = "";
     const SIG: any = ["pointer", "int", "pointer", "int", "pointer", "int", "pointer", "pointer"];
     let planFn: any = null;
-    const ST_N = 72;   // floats in st: tests/st_format.h ST_MAX (the layout and its version are there)
+    const ST_N = 73;   // floats in st: tests/st_format.h ST_MAX (the layout and its version are there)
     const selfTest = (fn: any) => {   // one blocker 300 ahead: must survive the full 10 s
         const b = Memory.alloc(64), s = Memory.alloc(ST_N * 4), w = Memory.alloc(2 << 20), sv = new Float32Array(ST_N);   // st in full length: the planner reads every field of the format
         b.writeByteArray(new Float32Array([-9.4, 9.4, -0.4, 11.6, 300, 302, 0, 0]).buffer as ArrayBuffer);
@@ -487,7 +487,7 @@ Il2Cpp.perform(() => {
                     frame = 0; lastAct = -99; hist.length = 0; pend = null; pred = null; predOld = null; lastUF = -99; slowPend = null; halt = false; forcePlan = "";
                     // the clocks below count frames and frame starts again from 0: a value left from the last run would hold for most of the next one
                     lossF = boardOffF = boardTry = walletTried = boardSkipF = lastKill = rejF = reviveF = -9999; rejStuck = false; holdK = null; lastLane = -999; lastDirA = 0; boardFails = 0; walletN = -1; boardRetryOk = false; ownF = planF = -9; planFc = ""; lastFB = null; zStill = 0; prevFz = NaN;
-                    sfN = 0; cjLaunchF = -99; flyPw = flyPwGot = ""; if (!sneakers) sneakOnAt = -9999;   // pw.ev and the slowframe cap are per run too
+                    sfN = 0; cjLaunchF = -99; live.magOn = false; flyPw = flyPwGot = ""; if (!sneakers) sneakOnAt = -9999;   // pw.ev and the slowframe cap are per run too
                     for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k];
                     farList = []; farAt = -999; coinZ = []; prevAlive = 200; cutRun = 0; tgt = 0;
                     cfgLogged = false; live.cfgF = -9999; ciTries = 0; ciTried = pecTried = -9999;   // the next run logs its own cfg; the heap scans space each other by these
@@ -732,7 +732,7 @@ Il2Cpp.perform(() => {
                 // the flight ends at the landing point (the jetpack's coins end there too: JetpackCoinSpawner MoveNext 0x1fc2ae0): no coin past it counts, and
                 // no change is begun that would still be under way when the fall starts (at most half a pass late: the press waits for the pass nearest to d1)
                 const passZ = 3 * vzF * dtfLast, remain = state === "Flying" && land > pz ? land - pz : 1e9, dEnd = remain - D - passZ / 2;
-                const fc: number[] = []; for (const c of coinZ) { const dz = zNow(c) - pz; if (dz > 4 && dz < 420 && dz < remain && Math.abs(c.y - py) < 30) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
+                const fc: number[] = []; for (const c of coinZ) { const dz = zNow(c) - pz; if (dz > 4 && dz < 420 && dz < remain && Math.abs(c.y - py) < 30 && (c.l >= 8 || !live.magOn)) { fc.push(dz, c.x, c.l >= 8 ? 30 : 1); cnt[c.l & 7] += c.l >= 8 ? 30 : 1; } }
                 const xAt = (dz: number, d1: number, l1: number, d2: number, l2: number) => {
                     if (dz < a0) return x0 + (xt - x0) * (dz / Math.max(1, a0));
                     if (dz < d1) return xt;
@@ -804,7 +804,7 @@ Il2Cpp.perform(() => {
             // +0x70 group timer -> +0x20 entries (each: +0x10 active, +0x18 time left). The board's Power: status 1 active, 2 on cooldown (Deactivate
             // 0x1f34f70, for PowerConfig._cooldown +0x18 seconds), 3 paused (jetpack, random board); in all three HandleDoubleTap gives no board
             // (IsPowerActive 0x1f7518c for types 1 and 204), and only 1 takes a crash (HandleRevive 0x25c4954)
-            let snkLeft = -1, boardSt = -1, boardCd = 0, stumSt = -1, stumLeft = 0, rbSt = -1, pwRead = false;
+            let snkLeft = -1, boardSt = -1, boardCd = 0, stumSt = -1, stumLeft = 0, rbSt = -1, pwRead = false, magOn = false;
             try {
                 if (ciH && !ciH.add(0x28).readPointer().equals(mh)) ciH = null;
                 if (ciH) {
@@ -815,7 +815,9 @@ Il2Cpp.perform(() => {
                             const s = p.add(0x80).readS32();
                             if (/SuperSneaker/.test(nm)) { const r = p.add(0x44).readFloat(), tl = (p.add(0x3c).readFloat() - p.add(0x38).readFloat()) / r; if ((s === 1 || s === 3) && r > 0 && tl >= 0 && tl < 600) snkLeft = tl; }   // 3: paused under a flight power-up (IsActiveOrPaused 0x1f33ba8: status & ~2 == 1), the time left holds
                             else if (nm === "PowerConfigDefaultBoard") { boardSt = s; boardCd = p.add(0x40).readFloat(); const cc = c.add(0x18).readFloat(); if (cc >= 0 && cc < 120) live.boardCd = cc; else lerr("boardCooldown", "read " + cc); }
-                            else if (nm === "PowerConfigMysteryRandomBoard") rbSt = s; } }
+                            else if (nm === "PowerConfigMysteryRandomBoard") rbSt = s;
+                            else if (nm === "PowerConfigMagnet" && s === 1) magOn = true; } }   // the magnet pulls coins in only while active (3 = paused under a flight: it does not)
+                    if (pwRead && magOn !== !!live.magOn) { live.magOn = magOn; send({ kind: "magnet", f: frame, on: magOn }); }
                     const cs = ciH.add(0x30).readPointer(), sb = cs.isNull() ? NULL : cs.add(0x60).readPointer();
                     if (!sb.isNull()) { stumSt = sb.add(0x3c).readS32(); const gt = sb.add(0x70).readPointer(), en = gt.isNull() ? NULL : gt.add(0x20).readPointer();
                         if (!en.isNull()) { const n = en.add(0x18).readS32(); for (let i = 0; i < n && i < 8; i++) { const g = en.add(0x20 + 8 * i).readPointer(); if (!g.isNull() && g.add(0x10).readU8() !== 0) { const t = g.add(0x18).readFloat(); if (t > stumLeft && t < 60) stumLeft = t; } } } }
@@ -1035,6 +1037,7 @@ Il2Cpp.perform(() => {
                     if (k >= 0) stF[70] = k + 1; else stF[71] += 4;
                     if (fresh) send({ kind: "ehit", f: frame, p: p.toString(), ent: ehNm, box: k, bx: k >= 0 ? Array.from(bxF.subarray(k * 8, k * 8 + 6)).map(r1) : null, x: r1(px), lane: [chgG, tlG, f4(srcG)] }); } }
             catch (e) { stF[70] = stF[71] = 0; lerr("EntityHitThisMove", e); }
+            stF[72] = live.magOn ? 1 : 0;   // the magnet collects the coins anyway: the planner gives them no worth (power-ups and tokens keep theirs)
             stF[66] = CNS; stF[67] = live.collH || 0;   // the pickup ray: half the abilities' ColliderHeight (PickupDetector.GetRaycastOutOffset 0x25c41e8; 0 = not read: the config's 9)
             // ---- the board as a way out (report 4.6): "" = the game would give one now. From the game's Power objects; when those are not
             // found, from the bot's own hooks plus the cooldown last read from the config (5 s if never read: logged)
