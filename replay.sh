@@ -8,12 +8,13 @@
 # always sends now (st[55] 1, st[56] 1: tests/replay_baseline_live.txt) and with the wider slack it sends after a lost frame or while no
 # board can be called (st[55] 2: tests/replay_baseline_slack2.txt), so that the live configuration is regression-tested too
 set -e
+log=; if [ -n "$1" ] && [ "$1" != --update ]; then log=$(realpath "$1"); fi   # before the cd: a relative path is the caller's
 cd "$(dirname "$0")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 gcc -Wall -O2 -o "$tmp/replay" planner.c replay.c
 cases=tests/replay_cases.txt
-if [ -n "$1" ] && [ "$1" != --update ]; then
-    python3 -I tests/snaps.py cases "$1" > "$tmp/cases.txt"
+if [ -n "$log" ]; then
+    python3 -I tests/snaps.py cases "$log" > "$tmp/cases.txt"
     "$tmp/replay" < "$tmp/cases.txt" > "$tmp/out.txt"; tail -n 1 "$tmp/out.txt"
     grep -v '^#' "$tmp/out.txt" | awk '$3 != "alive=200"'; exit 0
 fi
@@ -36,16 +37,17 @@ def load(p):
         if m: r[m.group(1)] = (m.group(2), int(m.group(3)), l.rstrip(), int(fk.group(1)) if fk else 0)
     return r
 a, b = load(sys.argv[1]), load(sys.argv[2])
-worse = better = act = fork = 0
+worse = better = act = fork = missing = 0
 for k in a:
-    if k not in b: print('missing', k); continue
+    if k not in b: print('missing', k); missing += 1; continue
     (a0, l0, _, f0), (a1, l1, line, f1) = a[k], b[k]
     if (l1 >= 200) != (l0 >= 200) or (l0 < 200 and l1 != l0):
         tag = 'BETTER' if l1 > l0 else 'WORSE'; better += l1 > l0; worse += l1 < l0
         print('%-6s alive %3d -> %3d  %s' % (tag, l0, l1, line))
     elif a0 != a1: act += 1; print('ACT    %s -> %s            %s' % (a0, a1, line))
     if f0 != f1: fork += 1; print('FORK   %d -> %d            %s' % (f0, f1, line))   # planner.c out[48]: dead-branch roof-end forks on the plan (report R7)
-print('# vs baseline: %d worse, %d better, %d first action changed, %d dead-branch fork count changed (of %d)' % (worse, better, act, fork, len(a)))
+print('# vs baseline: %d worse, %d better, %d first action changed, %d dead-branch fork count changed, %d missing (of %d)' % (worse, better, act, fork, missing, len(a)))
+sys.exit(1 if worse or missing or fork else 0)   # replay.sh exits 1: survival lost, a case gone or a fork count changed
 EOF
 done
 exit $rc

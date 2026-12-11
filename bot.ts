@@ -48,8 +48,9 @@ Il2Cpp.perform(() => {
     let cm: any = null, how = "";
     const SIG: any = ["pointer", "int", "pointer", "int", "pointer", "int", "pointer", "pointer"];
     let planFn: any = null;
+    const ST_N = 70;   // floats in st: tests/st_format.h ST_MAX (the layout and its version are there)
     const selfTest = (fn: any) => {   // one blocker 300 ahead: must survive the full 10 s
-        const b = Memory.alloc(64), s = Memory.alloc(70 * 4), w = Memory.alloc(2 << 20), sv = new Float32Array(70);   // st in full length: the planner reads every field of the format
+        const b = Memory.alloc(64), s = Memory.alloc(ST_N * 4), w = Memory.alloc(2 << 20), sv = new Float32Array(ST_N);   // st in full length: the planner reads every field of the format
         b.writeByteArray(new Float32Array([-9.4, 9.4, -0.4, 11.6, 300, 302, 0, 0]).buffer as ArrayBuffer);
         sv.set([1, 0, 0, 0.2, 0, 0, 0, 0, 200, 200, 89.44, 1, 0.05, 90, 0]); s.writeByteArray(sv.buffer as ArrayBuffer);
         fn(b, 1, b, 0, b, 0, s, w);
@@ -74,9 +75,9 @@ Il2Cpp.perform(() => {
             for (let f = 0; f < 3; f++) { if (skip > 0) { skip--; continue; } t += dF; if (t < T) { const yn = Math.min(y0 + evC(C, t / T) * H, cap); vy = (yn - y) / dF; y = yn; } else { vy -= g * dF; y += vy * dF; over = true; } }
             out[oY + i] = y; out[oV + i] = vy; K = i + 1; if (over) break; }
         return K; };
-    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * CNS * 4), stMem = Memory.alloc(70 * 4), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
+    const bxMem = Memory.alloc(MAXB * 32), rpMem = Memory.alloc(MAXR * 16), cnMem = Memory.alloc(MAXC * CNS * 4), stMem = Memory.alloc(ST_N * 4), work = Memory.alloc(2 << 20), outMem = work, cinMem = work.add(1 << 20);   // cinMem: the jump curve for the planner (see planner.c, cin)
     const NOPICK = ["NOPICK=0"].join("").charCodeAt(7) === 49; let noPickFall = 0, minTravel = -2, cextN = 0, coinHalfW = 0;   // play.py --no-pickups swaps this literal (same length: the bundle records each file's size)
-    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * CNS), stF = new Float32Array(70);   // st: the layout and its version are in tests/st_format.h (ST_N)
+    const bxF = new Float32Array(MAXB * 8), rpF = new Float32Array(MAXR * 4), cnF = new Float32Array(MAXC * CNS), stF = new Float32Array(ST_N);   // st: the layout and its version are in tests/st_format.h (ST_MAX)
     send({ kind: "planner", how });
 
     // ---- world model: colliders ahead, cached by handle (static ones are re-read only now and then)
@@ -309,7 +310,7 @@ Il2Cpp.perform(() => {
     }
 
     const AN = ".LRUD";
-    let prevAlive = 200, prevNb = 0, prevLine = ""; const prevBx = new Float32Array(MAXB * 8);
+    let prevAlive = 200, prevNb = 0, prevLine = "", cutRun = 0; const prevBx = new Float32Array(MAXB * 8);
     const fmtBoxes = (f: Float32Array, n: number) => { const o: string[] = []; for (let i = 0; i < n && o.length < 40; i++) { const k = i * 8; if (f[k + 4] < 450) o.push("x" + r1(f[k]) + ".." + r1(f[k + 1]) + " y" + r1(f[k + 2]) + ".." + r1(f[k + 3]) + " z" + r1(f[k + 4]) + ".." + r1(f[k + 5]) + (f[k + 6] ? " w" + r1(f[k + 6]) : "")); } return o; };
     let stage = "", msS = 0, msC = 0, msP = 0, cfgLogged = false, diveV = 100, prevGrounded = true, sneakers = false, sneakJump = false, sneakOffAt = -99, sneakOnAt = -9999, lastTickF = -9, offEdgeAt = -99;
     let gfxH: NativePointer | null = null, gfxTried = false, rollFlag = false, flagRise = -999, rollEnd = -999, rollOddN = 0, rollClean = false, rollStuck = false, layersLogged = false, tsLogF = -9999, dtDevN = 0, gByN = 0, reviveF = -9999, revHooked = false; const rollClipS: number[] = []; let qStaleN = 0, prevStumP = 0, stumPlanN = 0; let lastDiveF = -999, fjDiffN = 0; let fastDiveLog = -9999, flyLcLen = -1, flyLcAt = -1, flyMode = 0, hsLandF = -1, hsLandAir = false, lowV = false; let flyHold = -99; let prevSt: number[] = []; let lastLane = -999, lastDirA = 0, flyInfo = ""; let lastAct = -99, dead = false, line = "", msAcc = 0, msMax = 0, plans = 0, lastPz = 0, lastPx = 0, lastPy = 0, tgt = 0, rollStart = -99, prevState = "", planStr = "", alive = 0, coinTick = 0;
@@ -348,7 +349,7 @@ Il2Cpp.perform(() => {
     // ---- values the game itself uses (logs/model-vs-game-20261210.md, 5a). They are read from the game's objects; the number the
     // model had before stays only as the fallback of a read that failed, and every failed read is reported in the cfg event (errs).
     // Field offsets are those of the dump (logs/gamedump/classes.cs), getters are called only at a run's start and on a change.
-    const live: any = { capAt: {}, errs: {}, dirty: false, cfgF: -9999, cfgJs: "", key: "", paused: false, allowIn: true, noJump: false, stumSt: -1, boardCd: -1 };
+    const live: any = { capAt: {}, errs: {}, dirty: false, cfgF: -9999, cfgJs: "", key: "", allowIn: true, noJump: false, stumSt: -1, boardCd: -1 };
     // the roll clip in frames, one value for the bot and the planner (report R1): RollDuration where the config ends rolls by it, else the
     // RollFinished clip as measured (live.rollClip, s); before the first measurement the logged fallback of 34 frames at 60 fps
     const rollLen = (d: number): number => live.rollDur > 0 ? live.rollDur / d : (live.rollClip > 0 ? live.rollClip : 34 / 60) / d;
@@ -466,7 +467,7 @@ Il2Cpp.perform(() => {
                     // the clocks below count frames and frame starts again from 0: a value left from the last run would hold for most of the next one
                     lossF = boardOffF = boardTry = walletTried = boardSkipF = lastKill = rejF = reviveF = -9999; boardFails = 0; walletN = -1; boardRetryOk = false; ownF = planF = -9; zStill = 0; prevFz = NaN;
                     for (const k in cache) cache[k].f = -1; for (const k in coinCache) delete coinCache[k];
-                    farList = []; farAt = -999; coinZ = []; prevAlive = 200; tgt = 0;
+                    farList = []; farAt = -999; coinZ = []; prevAlive = 200; cutRun = 0; tgt = 0;
                     cfgLogged = false; live.cfgF = -9999; ciTries = 0; if (!ciH) ciTried = -9999;   // the next run logs its own cfg
                     live.errs = {}; mtN = 0;   // read errors are per run: a run's cfg shows only its own
                 }
@@ -484,9 +485,9 @@ Il2Cpp.perform(() => {
             // frames. Nothing is sent and nothing of the plan's state moves; the frame count stands too (it is the bot's clock of game time). The tick
             // heartbeat stops as well, so play.py still sees a stuck game. The first plan after it only looks (obsWhy)
             // NaN = not read: a failed read never counts as a halt (it would stop the bot for the rest of the run)
-            let hRp = false, hAl = true, dtNow = NaN, tsNow = NaN, vzNow = 0;
+            let hRp = false, hAl = true, hRd = 0, dtNow = NaN, tsNow = NaN, vzNow = 0;   // hAl, hRd: AllowInput and "read", for the plan below
             try { const gb = (this.handle as NativePointer).add(0x28).readPointer(), mh0 = motor.handle as NativePointer; if (!gb.isNull()) hRp = gb.add(0x20).readU8() === 1;
-                hAl = mh0.add(0x1d0).readU8() !== 0; vzNow = mh0.add(0x1dc).readFloat(); } catch (e) { lerr("halt", e); }
+                hAl = mh0.add(0x1d0).readU8() !== 0; hRd = 1; vzNow = mh0.add(0x1dc).readFloat(); } catch (e) { lerr("halt", e); }
             if (timeSF) { try { dtNow = timeSF.add(4).readFloat(); tsNow = timeSF.add(0x14).readFloat(); } catch (e) { lerr("haltTime", e); } }
             // z standing still counts only in the states the model knows: in the others (Treadmilling, Idle, ...) the ustate path below watches
             zStill = KNOWN_ST.test(state) && vzNow > 1 && Math.abs(pz - prevFz) < 1e-4 ? zStill + 1 : 0; prevFz = pz;
@@ -602,18 +603,17 @@ Il2Cpp.perform(() => {
             // CharacterInfo (power-ups, stumble) is found by a heap scan of ~40 ms: never on a plan frame nor on findPec's, at most 3 tries a run
             if (!ciH && frame % 3 === 1 && !forcePlan && frame > 10 && ciTries < 3 && frame - ciTried > 600 && frame - pecTried > 30) { findCi(motor.handle as NativePointer); ownF = frame; ownMs = Date.now() - hT0; }
             if (frame % 3 !== 0 && !forcePlan) return ret;
-            // input: a paused run drops every press (OnInputAction checks _runPaused: controller +0x28 -> +0x20), and the motor's states take none
-            // while AllowInput (+0x1d0) is off (MotorState.ProcessInput 0x2029640). Read before any branch that presses
-            let paused = false, allowIn = true, inRead = 0;
-            try { const gb = (this.handle as NativePointer).add(0x28).readPointer(); if (!gb.isNull()) paused = gb.add(0x20).readU8() === 1; allowIn = (motor.handle as NativePointer).add(0x1d0).readU8() !== 0; inRead = 1; } catch (e) { lerr("input", e); }
-            if (paused !== live.paused || allowIn !== live.allowIn) { live.paused = paused; live.allowIn = allowIn; send({ kind: "input", f: frame, paused, allow: allowIn }); }
-            const inOK = !paused && allowIn;   // a press now would be dropped: none is sent, and tgt does not move
+            // input: a paused run drops every press (OnInputAction checks _runPaused: controller +0x28 -> +0x20; the halt block above returns on it),
+            // and the motor's states take none while AllowInput (+0x1d0) is off (MotorState.ProcessInput 0x2029640). Both read once, in the halt block
+            const allowIn = hAl, inRead = hRd;
+            if (allowIn !== live.allowIn) { live.allowIn = allowIn; send({ kind: "input", f: frame, allow: allowIn }); }
+            const inOK = allowIn;   // a press now would be dropped: none is sent, and tgt does not move
             // a motor state the model has no physics for (DeterministicJumping, Treadmilling, Idle, ...): a plan on Running physics would act on a
             // world that is not there, so the bot only watches (report 4.10). The tick heartbeat goes on while the run moves
             if (!KNOWN_ST.test(state)) {
                 if (uState !== state) { if (!uState) uStateF = frame; uState = state; send({ kind: "ustate", on: true, f: frame, st: state, x: r1(px), y: r1(py), z: r1(pz) }); }
                 if (frame % 30 === 0 && pz !== uStateZ) { uStateZ = pz; send({ kind: "tick", f: frame, z: r1(pz), y: r1(py), v: 0, ms: 0, msMax: 0, part: "watch", s: state }); }
-                prevAlive = 200; pred = null; forcePlan = ""; return ret;
+                prevAlive = 200; cutRun = 0; pred = null; forcePlan = ""; return ret;
             }
             if (uState) { send({ kind: "ustate", on: false, f: frame, st: uState, frames: frame - uStateF, now: state }); uState = ""; obsWhy = obsWhy || "state"; }
             const forced = forcePlan; forcePlan = ""; if (forced) forcedN++;
@@ -630,7 +630,7 @@ Il2Cpp.perform(() => {
                 const mhF = motor.handle as NativePointer; let chgF = 0, elF = 0, durF = 0, tlF = -9, srcF = 0, mode = 0, land = 0;
                 try { chgF = mhF.add(0x108).readU8(); if (chgF) { elF = mhF.add(0x10c).readFloat(); durF = mhF.add(0x110).readFloat(); tlF = mhF.add(0x11c).readS32(); srcF = mhF.add(0x120).readFloat(); }
                     if (state === "Flying") { mode = mhF.add(0xf4).readS32(); land = mhF.add(0xfc).readFloat(); } } catch (e) { lerr("flyLane", e); }
-                prevAlive = 200; if (frame > flyHold) tgt = chgF && tlF >= -1 && tlF <= 1 ? tlF : Math.max(-1, Math.min(1, Math.round(px / 20)));
+                prevAlive = 200; cutRun = 0; if (frame > flyHold) tgt = chgF && tlF >= -1 && tlF <= 1 ? tlF : Math.max(-1, Math.min(1, Math.round(px / 20)));
                 prevGrounded = false; lastTickF = -9;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
                 if (coinTick++ % 4 === 0) senseCoins(pz, 700);
@@ -927,7 +927,7 @@ Il2Cpp.perform(() => {
                         else { const C = curveS(cp), k = Math.min(63, Math.floor(Math.max(0, E / T) * 64)), c0 = Math.max(0, Math.min(1, C[k])), c1 = Math.max(0, Math.min(1, C[k + 1])); stF[65] = (mx - mn) * (c1 - c0) * 64 / T; stF[64] = mn + Math.max(0, Math.min(1, C[64])) * (mx - mn); } } } }
             catch (e) { stF[64] = stF[65] = 0; lerr("speedRamp", e); }
             { const rs = stF[64] > 0 ? "live" : "fallback: linear from the speed config"; if (rs !== live.ramp) { live.ramp = rs; live.dirty = true; } }
-            stF[48] = sneakers && snkLeft > 0 ? snkLeft : 0; stF[50] = inRead ? 1 + (paused ? 2 : 0) + (allowIn ? 0 : 4) : 0;
+            stF[48] = sneakers && snkLeft > 0 ? snkLeft : 0; stF[50] = inRead ? 1 + (allowIn ? 0 : 4) : 0;   // 2 (run paused) is never set: a paused run halts above
             stF[51] = Math.floor((rollLen(dtf) - 1) / 3 + 0.001);   // low for the frames press+1 .. press+clip-1
             // a lane change begun now lasts LaneChangeDuration / max(1, speed / MinSpeed) (GetLaneChangeDuration 0x1f4922c: Velocity.z at motor+0x1dc, MinSpeed at abilities +0x70)
             stF[52] = 0; if (live.lcDur > 0 && !abilH.isNull()) { try { const ms = abilH.add(0x70).readFloat(), vz = mh.add(0x1dc).readFloat(); if (ms > 1 && ms < 2000) stF[52] = live.lcDur / Math.max(1, vz / ms); else lerr("MinSpeed", "read " + ms); } catch (e) { lerr("laneDuration", e); } }
@@ -966,9 +966,11 @@ Il2Cpp.perform(() => {
             const tC = Date.now(); msS += tSense; msC += tB - tA; msP += tC - tB;
             // the search's own report (planner.c, out[30..33]): boxes a full step list left out, the step the time budget stopped it at, the passes run
             const lcapD = outMem.add(120).readS32(), cut = outMem.add(124).readS32(), passes = outMem.add(128).readS32(), usP = outMem.add(132).readS32();
-            // stopped by the budget, in any pass: "alive" is as far as it got (quick pass cut: the steps searched; full pass cut short of the quick one:
-            // the narrow quick beam's dead end, never confirmed by the full one). Not a dead end: no board, no surprise / doom, prevAlive kept
-            const lowerBound = cut > 0;
+            // stopped by the budget: "alive" is as far as the search got (quick pass cut: the steps searched; full pass cut past the quick pass's dead end).
+            // Not a dead end: no board, no surprise / doom, prevAlive kept. A quick pass that ran to its end and found a dead end the cut full pass
+            // never got past (passes 3) is one: it counts. And at most 3 plans in a row: a budget that keeps cutting must not hold the board back to the crash
+            cutRun = cut > 0 && passes !== 3 ? cutRun + 1 : 0;
+            const lowerBound = cutRun > 0 && cutRun <= 3;
             if (lcapD > 0) ovf("LCAP", { drop: lcapD, nb });
             planF = frame; if (passes >= 2 || tC - tB >= 12) slowPend = { kind: "slowplan", f: frame, ms: tC - tB, us: usP, passes, cut, alive: outMem.add(4).readS32(), budget: r1(stF[54]), nb };   // logged next frame with that frame's time
             mode += (cut ? " CUT@" + cut + (passes === 3 ? "q" : "") : passes >= 2 ? " FULL" + (passes === 4 ? "q" : "") : "") + (obs ? " OBS:" + obs : "") + (forced ? " F:" + forced : "") + driftS;
@@ -1000,7 +1002,7 @@ Il2Cpp.perform(() => {
             // a second stumble inside the window (StumbleBehaviour state 2) is a death DeathDelay later: UpdateStumbleState (0x1f879b0) then calls Kill
             // (0x1f893dc), which an active board turns into a revive (IsAutoReviveEnabled). So the board is called at once, whatever the plan says
             const dying = stumSt === 2;
-            if ((dying || (alive < 10 && prevAlive < 60 && !obs && !lowerBound && !(state === "CustomJumping" && !sneakJump && !(cinF[0] > 0)) && (grounded || Math.abs(vy - vyM) < 30))) && !paused && state !== "Flying") {   /* vy: what the model assumes, vyM: what the game shows. Far apart, the model is lost and its "dies" means nothing (a jump on a roof turned into a super-sneakers jump on the frame the sneakers were picked up, 101 against 325: board called for nothing) */   /* two plans in a row see no way out, and the state is one the model knows: on a pogo-stick launch it reads "dies" for flight it cannot model (board called for nothing) */
+            if ((dying || (alive < 10 && prevAlive < 60 && !obs && !lowerBound && !(state === "CustomJumping" && !sneakJump && !(cinF[0] > 0)) && (grounded || Math.abs(vy - vyM) < 30))) && state !== "Flying") {   /* vy: what the model assumes, vyM: what the game shows. Far apart, the model is lost and its "dies" means nothing (a jump on a roof turned into a super-sneakers jump on the frame the sneakers were picked up, 101 against 325: board called for nothing) */   /* two plans in a row see no way out, and the state is one the model knows: on a pogo-stick launch it reads "dies" for flight it cannot model (board called for nothing) */
                 let skip = bAvail, pre = { canDT: -1, boards: walletN };
                 // nothing but a ceiling over the head (DK_HEAD = 8: the body itself stays under it, only the planner's head margin reaches it): the game holds the runner under a roof, it does not kill (f57522: falling under a tunnel roof, board called for nothing)
                 if (!skip && !dying && dCause === 8) skip = "ceiling";   // not when the game has already chosen death (state 2): the planner's cause says nothing about that

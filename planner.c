@@ -64,7 +64,7 @@ static inline void cpf(S *d, const S *s) { d->y = s->y; d->vy = s->vy; d->score 
        From [24] on: values the bot reads from the game's own objects; 0 there means "not read", and the model keeps its own number
    out: [0] action now (0 none 1 L 2 R 3 U 4 D) [1] steps survived [2] max states [3] plan length [4] score*10, then (step, action) pairs
         [30] box-steps left out because a step's list was full (LCAP) [31] step at which the time budget stopped the search (0 = it ran out)
-        [32] passes: 1 quick, 2 full, 3 full stopped by the budget short of the quick pass, whose answer was kept [33] search time, us (-1: no clock)
+        [32] passes: 1 quick, 2 full, 3 full stopped by the budget no further than the quick pass, whose answer was kept (the bot takes its dead end as one) [33] search time, us (-1: no clock)
         [34] 1 = [36..43] hold the plan's state after its first step (as floats): y vy x air dive roll lane lc. The bot checks the game against it
         [44] when the way ends (not when the budget stopped the search): what killed the successors of the last states alive, a mask of DK_*
         [45] how many successors died there [46] the same mask for the chosen plan's last state alone. For the bot's board call (a ceiling
@@ -384,7 +384,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
       N = zStep(zmax, vd, exS) + 2; if (N < 20) N = 20; if (N > STEPS) N = STEPS; if (N > H) N = H; hdr[2] = N; }
     for (i = 0; i < N; i++) {
         float te = (float)(i + 1), vdi = vd + exS[i + 1] - exS[i]; const int iN = i + 1 < STEPS ? i + 1 : STEPS - 1;   /* vdi: the travel of this step */
-        /* out of time: keep what the steps so far found (alive = the steps searched), the bot sees out[31] and does not take it for a dead end */
+        /* out of time: keep what the steps so far found (alive = the steps searched), the bot sees out[31] and does not take it for a dead end (bot.ts, lowerBound) */
         if (dline && i > 0 && tick_now() > dline) { cutAt = i; break; }
         m = 0; G++; dC = 0; dN = 0; for (k = 0; k < n && k < MAXS; k++) dcs[k] = 0;
         { int nbr = 0;
@@ -688,16 +688,17 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
             if (t.roll > 0) { t.roll--; if (t.roll == 0 && !t.air) t.roll = -1; } else if (t.roll < 0) t.roll++;   /* low for the moves of press+1..+clip (rollN whole steps), one standing step, then Down is free again (RollFinished clears the flag) */
             yb = (int)(t.y / 1.5f); if (yb < 0) yb = 0; if (yb > 63) yb = 63;
             vb = t.air ? (int)((t.vy + 320) / 10) : 0; if (vb < 0) vb = 0; if (vb > 63) vb = 63;
-            /* bits 0..23 exact; p0 > 0, fd, p1 (up to cjK) and roll (up to +-rollN) do not fit the rest: hashed into bits 24..31 and compared on the state itself below */
+            /* bits 0..23 exact; p0 > 0, fd, p1 (up to cjK), roll (up to +-rollN), lc past 7 and rem do not fit the rest: hashed into bits 24..31 and compared on the state itself below
+               (lc exactly, rem to 2 units as y to 1.5: a cancelled or slow lane change has its own x, a merge by lc capped at 7 dropped a survivable one) */
             key = t.lane | ((t.lc > 7 ? 7 : t.lc) << 2) | ((t.lc > 0 && t.rate < 0.75f * dL) << 10) | ((t.lc > 0 && t.ldir > 0) ? 32 : 0) | (t.air << 6) | (t.dive << 7) | (yb << 12) | (vb << 18) | (t.gl << 8) | ((t.sw > 0) << 9) | (t.jc << 11)
-                | (int)((((unsigned int)(t.p0 > 0) | ((unsigned int)t.fd << 1) | ((unsigned int)t.p1 << 2) | ((unsigned int)(unsigned char)t.roll << 10)) * 2654435761u) & 0xff000000u);
+                | (int)((((unsigned int)(t.p0 > 0) | ((unsigned int)t.fd << 1) | ((unsigned int)t.p1 << 2) | ((unsigned int)(unsigned char)t.roll << 10) | ((unsigned int)(unsigned char)t.lc << 18) | ((unsigned int)(t.rem * 0.5f) << 26)) * 2654435761u) & 0xff000000u);
             h = ((unsigned int)key * 2654435761u) >> 19;
             for (;;) {
                 if (hgen[h] != G) {
                     if (m < GEN) { hgen[h] = G; hkey[h] = key; hidx[h] = (short)m; cpf(&nxt[m], &t); tpar[m] = (short)s; tact[m] = (unsigned char)a; evM[m] = 0; m++; }
                     break;
                 }
-                if (hkey[h] == key && nxt[hidx[h]].roll == t.roll && nxt[hidx[h]].p1 == t.p1 && nxt[hidx[h]].fd == t.fd && (nxt[hidx[h]].p0 > 0) == (t.p0 > 0)) { int j = hidx[h], wn = t.score > nxt[j].score; unsigned short lt = wn ? nxt[j].ev : t.ev, kt = wn ? t.ev : nxt[j].ev;
+                if (hkey[h] == key && nxt[hidx[h]].roll == t.roll && nxt[hidx[h]].p1 == t.p1 && nxt[hidx[h]].fd == t.fd && (nxt[hidx[h]].p0 > 0) == (t.p0 > 0) && nxt[hidx[h]].lc == t.lc && (t.lc == 0 || (int)(nxt[hidx[h]].rem * 0.5f) == (int)(t.rem * 0.5f))) { int j = hidx[h], wn = t.score > nxt[j].score; unsigned short lt = wn ? nxt[j].ev : t.ev, kt = wn ? t.ev : nxt[j].ev;
                     if (lt && lt != kt && !evM[j]) evM[j] = lt;   /* the branch merged away lives on in the state kept (the same state from here on) */
                     if (wn) { cpf(&nxt[j], &t); tpar[j] = (short)s; tact[j] = (unsigned char)a; } break; }
                 h = (h + 1) & (HS - 1);
@@ -783,7 +784,7 @@ static int plan1(const float *bx, int nb, const float *rp, int nr, const float *
 #endif
 /* st[54]: the time budget of both passes together, ms (0 = none: offline replays stay deterministic). The game's frame waits for the
    plan; past ~20 ms the next frame is long and the runner goes further per step than the plan assumed (report 4.8). A full pass the
-   budget stops short of where the quick pass got keeps the quick pass's answer. */
+   budget stops no further than where the quick pass got keeps the quick pass's answer. */
 int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work) {
     int *out = (int *)work, *hdr = (int *)(work + 256), q[64], qh2, qh3, i, a, cut;
     unsigned long long t0 = tick_now(), hz = tick_hz(), dline = 0;
@@ -797,7 +798,7 @@ int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int 
         qh2 = hdr[2]; qh3 = hdr[3];
         a = plan1(bx, nb, rp, nr, cn, nc, st, work, MAXS, STEPS, dline);
         cut = out[31]; out[32] = 2;
-        if (cut && out[1] < q[1]) { for (i = 0; i < 64; i++) out[i] = q[i]; hdr[2] = qh2; hdr[3] = qh3; a = out[0]; out[31] = cut; out[32] = 3; }
+        if (cut && out[1] <= q[1]) { for (i = 0; i < 64; i++) out[i] = q[i]; hdr[2] = qh2; hdr[3] = qh3; a = out[0]; out[31] = cut; out[32] = 3; }
         /* the full search keeps a dead-branch fork where the quick one lived through its horizon with fewer (the wide beam can lose the
            other branch's survivors the narrow one kept): the quick answer, passes 4 */
         else if (!cut && q[1] >= STEPS && q[48] < out[48]) { for (i = 0; i < 64; i++) out[i] = q[i]; hdr[2] = qh2; hdr[3] = qh3; a = out[0]; out[32] = 4; }

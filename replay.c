@@ -21,9 +21,9 @@ int main(int argc, char **argv) {   /* optional arguments: st[55] (steps of slac
         if (scanf("%d %d %d %d %d %d", &logged, &nst, &nb, &nr, &nc, &ncin) != 6 || nst < 0 || nb < 0 || nr < 0 || nc < 0 || ncin < 0) { fprintf(stderr, "bad case %s\n", name); return 2; }
         if (nst > 256 || rd(sraw, nst)) { fprintf(stderr, "bad case %s\n", name); return 2; }
         cs = nst > 66 && sraw[66] > 4.5f && sraw[66] < 16.5f ? (int)sraw[66] : 4;   /* floats per coin: st[66] (format 68), 4 before */
-        if (nst > ST_MAX || nb > NB || nr > NR || nc > NC || ncin > 260) {   /* larger than this replay holds: skipped with a warning, the rest still runs */
+        if (nst < ST_V0 || nst > ST_MAX || nb > NB || nr > NR || nc > NC || ncin > 260) {   /* larger than this replay holds, or st of no known format (an empty stPrev): skipped with a warning, the rest still runs */
             float x; long k, nv = nb * 8L + nr * 4L + (long)nc * cs + ncin; for (k = 0; k < nv; k++) if (scanf("%f", &x) != 1) { fprintf(stderr, "bad case %s\n", name); return 2; }
-            fprintf(stderr, "skipped %s: st %d boxes %d ramps %d coins %d curve %d over the limits\n", name, nst, nb, nr, nc, ncin); continue; }
+            fprintf(stderr, "skipped %s: st %d boxes %d ramps %d coins %d curve %d outside the limits\n", name, nst, nb, nr, nc, ncin); continue; }
         if (rd(bx, nb * 8) || rd(rp, nr * 4) || rd(cn, nc * cs) || rd(cin, ncin)) { fprintf(stderr, "bad case %s\n", name); return 2; }
         if (st_pad(st, sraw, nst)) { fprintf(stderr, "%s: st has %d fields, format not known\n", name, nst); return 2; }
         if (argc > 1) st[55] = (float)atof(argv[1]);

@@ -7,7 +7,7 @@
 #include "tests/boardcall_snaps.h"
 int plan(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work);
 static char *work; static const char *AN = ".LRUD";
-/* the scenarios below give the first 20 (run) or 24 (runc) fields of st (the layout of tests/st_format.h); the planner reads all ST_N: the rest is "not known" */
+/* the scenarios below give the first 20 (run) or 24 (runc) fields of st (the layout of tests/st_format.h); the planner reads all ST_MAX: the rest is "not known" */
 static float stFull[ST_MAX];
 static float *padN(const float *s, int n) { int i; for (i = 0; i < ST_MAX; i++) stFull[i] = i < n ? s[i] : ST_DEF[i]; return stFull; }
 static void run(const char *name, float *bx, int nb, float *rp, int nr, float *st) {
