@@ -42,7 +42,7 @@
                      -- format 73 --
                      72 1 = the Magnet power is active (status 1): plain coins are left out of the plan, power-ups and tokens stay (0 = not active or not read)
                      -- format 74 --
-                     73 1 = bare: survival only, the plan has no goals (cn is not read: no coins, power-ups, tokens, no no-pickups mode; the roof bonus stays: BARE_ROOF in planner.c, it keeps plans off dead-branch roof-end forks). 0 = the normal mode */
+                     73 1 = bare: survival only, the plan has no goals (cn is not read: no coins, power-ups, tokens, no no-pickups mode; no roof bonus either: BARE_ROOF in planner.c). 0 = the normal mode */
 static const float ST_DEF[ST_MAX] = { 0 };   /* defaults for fields at index >= the logged length (only ever used from ST_V0 on): all 0, which every field from 24 on reads as "not read" */
 #define ST_V0 24  /* the oldest format replayed: snaps of the run of 2026-12-09 */
 /* copies a logged st into a full-length one, padding what an older format lacks */

@@ -16,7 +16,7 @@ pid = next(p.pid for p in dev.enumerate_processes() if "subway" in p.name.lower(
 s = dev.attach(pid)
 src = open(D + "bot.js").read()
 if "--no-pickups" in sys.argv: assert '"NOPICK=0"' in src; src = src.replace('"NOPICK=0"', '"NOPICK=1"')   # mode: a coin, power-up or token counts as a crash
-if "--bare" in sys.argv: assert '"BARE=0"' in src and "--no-pickups" not in sys.argv; src = src.replace('"BARE=0"', '"BARE=1"')   # mode: survival only, no goals (coins and power-ups are neither read nor planned for)
+if "--bare" in sys.argv: assert '"BARE=0"' in src and "--no-pickups" not in sys.argv; src = src.replace('"BARE=0"', '"BARE=1"')   # mode: survival only, no goals (coins and power-ups are neither read nor planned for, roofs are worth nothing)
 for a in sys.argv:   # --sense-mode=0|1|2: the world-reading layer (bot.ts SENSE_MODE): 0 JS, 1 sense.so, 2 sense.so checked against JS (default 1)
     if a.startswith("--sense-mode="): m = a.split("=", 1)[1]; assert m in ("0", "1", "2") and '"SENSE_MODE=1"' in src; src = src.replace('"SENSE_MODE=1"', '"SENSE_MODE=%s"' % m)
 sc = s.create_script(src)

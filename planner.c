@@ -179,7 +179,7 @@ static inline int zStep(float d, float ab, const float *ex) { int j = (int)(d / 
     while (j > 0 && ab * j + ex[j] > d) j--;
     return j; }
 #ifndef BARE_ROOF
-#define BARE_ROOF 1   /* the bare mode keeps the roof bonus: without it one recorded state (live1 forkplan.f23209) plans through a roof-end fork whose other branch dies */
+#define BARE_ROOF 0   /* 1: the bare mode keeps the roof bonus. Off it is survival alone; known cost: one recorded state (live1 forkplan.f23209) then plans through a roof-end fork whose other branch dies */
 #endif
 /* na: the moves tried, 5 = all, 1 = none (the passive run of the bare mode, plan()) */
 static inline __attribute__((always_inline)) int plan1x(const float *bx, int nb, const float *rp, int nr, const float *cn, int nc, const float *st, char *work, int W, int H, unsigned long long dline, const int na) {
@@ -350,7 +350,7 @@ static inline __attribute__((always_inline)) int plan1x(const float *bx, int nb,
     }
     { int acc = 0; for (i = STEPS - 1; i >= 0; i--) { acc += lcnt[i]; if (i + 17 < STEPS) acc -= lcnt[i + 17]; ahead[i] = (short)acc; } }
     /* bare (st[73]): no goals. No item of cn is read, so coins, power-ups and tokens score nothing and open no move (coinA, lowA bits 64 / 128), and the
-       no-pickups mode (st[20]) is off. What is left ranks survivors by forks, stumbles, marked steps, the costs of the moves and the roof bonus (BARE_ROOF) */
+       no-pickups mode (st[20]) is off. What is left ranks survivors by forks, stumbles, marked steps, the costs of the moves (the roof bonus only with BARE_ROOF) */
     if (bare) nc = 0;
     for (k = 0; k < nc; k++) {
         /* on a moving train (report W1) the item comes towards us: MovingTrain::Update 0x1f57c64 puts _pickups at _pickupOffset + forward * _speed * (train z -

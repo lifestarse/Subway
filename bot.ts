@@ -427,6 +427,16 @@ Il2Cpp.perform(() => {
     const findCi = (mh: NativePointer) => { ciTried = frame; ciTries++; const t0 = Date.now(); ciH = null;
         try { for (const o of Il2Cpp.gc.choose(findClass("SYBO.Subway.CharacterInfo"))) if ((o.handle as NativePointer).add(0x28).readPointer().equals(mh)) { ciH = o.handle as NativePointer; break; } if (!ciH) lerr("CharacterInfo", "none holds our motor"); } catch (e) { lerr("CharacterInfo", e); }
         send({ kind: "ci", f: frame, ok: !!ciH, ms: Date.now() - t0 }); };
+    // every Power of the runner (CharacterInfo +0x98 -> +0x30, the list): its config's class name and its status (+0x80). False: no list to read
+    const eachPower = (cb: (nm: string, p: NativePointer, c: NativePointer, s: number) => void): boolean => {
+        const cpw = ciH ? ciH.add(0x98).readPointer() : NULL, lst = cpw.isNull() ? NULL : cpw.add(0x30).readPointer(); if (lst.isNull()) return false;
+        const items = lst.add(0x10).readPointer(), n = lst.add(0x18).readS32();
+        for (let i = 0; i < n && i < 16; i++) { const p = items.add(0x20 + 8 * i).readPointer(); if (p.isNull()) continue;
+            const c = p.add(0x78).readPointer(), ck = c.toString(); let nm = pwName[ck]; if (nm === undefined) nm = pwName[ck] = c.isNull() ? "" : new Il2Cpp.Object(c).class.name;
+            cb(nm, p, c, p.add(0x80).readS32()); }
+        return true; };
+    // the magnet pulls coins in only while active (status 1)
+    const setMagnet = (on: boolean) => { if (on !== !!live.magOn) { live.magOn = on; send({ kind: "magnet", f: frame, on }); } };
     let ehP: NativePointer = NULL, ehGo = "", ehNm = "", ehGoP: NativePointer = NULL;   // EntityHitThisMove as last read, its GameObject and name (looked up only when it changes)
     let reposAmt = 0, curMotor: NativePointer = NULL, cjSeenF = -99, mCH: any = null, mCHp: NativePointer = NULL;
     // everything the model takes from the game's configuration, for the cfg event; what the plan path needs is kept in live
@@ -1063,6 +1073,9 @@ Il2Cpp.perform(() => {
                 prevGrounded = false; lastTickF = -9;   // nothing of the planning state carries over a flight (a stale "was grounded" opened a fake forgiving-jump window: three jump presses in mid-air)
                 // nothing can be hit up here; steer to the lane with the most coins at flight height just ahead
                 if (!BARE && coinTick++ % 4 === 0) coinsNow(pz, 700);   // bare: no coins read, the search below finds nothing to turn for
+                // the magnet, read up here too: the powers below are not reached in a flight, and one that ran out during it went on making the flight's
+                // coins worth nothing until the landing (live7: on at f4428, flight f4869..f5475, off only at f5475; a magnet lasts 600 frames)
+                if (!BARE) try { let mg = false; if (ciH && ciH.add(0x28).readPointer().equals(mhF) && eachPower((nm, p, c, s) => { if (nm === "PowerConfigMagnet" && s === 1) mg = true; })) setMagnet(mg); } catch (e) { lerr("flyMagnet", e); }
                 // forward speed: the flight speed in a flight (jetpack 2 x ForwardSpeedTarget, headstart 400/550/700), the run speed on the roof
                 const vzF = vzNow > 1 ? vzNow : dzTick / dtfLast;
                 // a lane change up here is as long as GetLaneChangeDuration (0x1f4922c: abilities' LaneChangeDuration / max(1, Velocity.z / MinSpeed))
@@ -1158,16 +1171,12 @@ Il2Cpp.perform(() => {
             try {
                 if (ciH && !ciH.add(0x28).readPointer().equals(mh)) ciH = null;
                 if (ciH) {
-                    const cpw = ciH.add(0x98).readPointer(), lst = cpw.isNull() ? NULL : cpw.add(0x30).readPointer();
-                    if (!lst.isNull()) { const items = lst.add(0x10).readPointer(), n = lst.add(0x18).readS32(); pwRead = true;
-                        for (let i = 0; i < n && i < 16; i++) { const p = items.add(0x20 + 8 * i).readPointer(); if (p.isNull()) continue;
-                            const c = p.add(0x78).readPointer(), ck = c.toString(); let nm = pwName[ck]; if (nm === undefined) nm = pwName[ck] = c.isNull() ? "" : new Il2Cpp.Object(c).class.name;
-                            const s = p.add(0x80).readS32();
-                            if (/SuperSneaker/.test(nm)) { const r = p.add(0x44).readFloat(), tl = (p.add(0x3c).readFloat() - p.add(0x38).readFloat()) / r; if ((s === 1 || s === 3) && r > 0 && tl >= 0 && tl < 600) snkLeft = tl; }   // 3: paused under a flight power-up (IsActiveOrPaused 0x1f33ba8: status & ~2 == 1), the time left holds
-                            else if (nm === "PowerConfigDefaultBoard") { boardSt = s; boardCd = p.add(0x40).readFloat(); const cc = c.add(0x18).readFloat(); if (cc >= 0 && cc < 120) live.boardCd = cc; else lerr("boardCooldown", "read " + cc); }
-                            else if (nm === "PowerConfigMysteryRandomBoard") rbSt = s;
-                            else if (nm === "PowerConfigMagnet" && s === 1) magOn = true; } }   // the magnet pulls coins in only while active (3 = paused under a flight: it does not)
-                    if (pwRead && magOn !== !!live.magOn) { live.magOn = magOn; send({ kind: "magnet", f: frame, on: magOn }); }
+                    pwRead = eachPower((nm, p, c, s) => {
+                        if (/SuperSneaker/.test(nm)) { const r = p.add(0x44).readFloat(), tl = (p.add(0x3c).readFloat() - p.add(0x38).readFloat()) / r; if ((s === 1 || s === 3) && r > 0 && tl >= 0 && tl < 600) snkLeft = tl; }   // 3: paused under a flight power-up (IsActiveOrPaused 0x1f33ba8: status & ~2 == 1), the time left holds
+                        else if (nm === "PowerConfigDefaultBoard") { boardSt = s; boardCd = p.add(0x40).readFloat(); const cc = c.add(0x18).readFloat(); if (cc >= 0 && cc < 120) live.boardCd = cc; else lerr("boardCooldown", "read " + cc); }
+                        else if (nm === "PowerConfigMysteryRandomBoard") rbSt = s;
+                        else if (nm === "PowerConfigMagnet" && s === 1) magOn = true; });
+                    if (pwRead) setMagnet(magOn);
                     const cs = ciH.add(0x30).readPointer(), sb = cs.isNull() ? NULL : cs.add(0x60).readPointer();
                     if (!sb.isNull()) { stumSt = sb.add(0x3c).readS32(); const gt = sb.add(0x70).readPointer(), en = gt.isNull() ? NULL : gt.add(0x20).readPointer();
                         if (!en.isNull()) { const n = en.add(0x18).readS32(); for (let i = 0; i < n && i < 8; i++) { const g = en.add(0x20 + 8 * i).readPointer(); if (!g.isNull() && g.add(0x10).readU8() !== 0) { const t = g.add(0x18).readFloat(); if (t > stumLeft && t < 60) stumLeft = t; } } } }
