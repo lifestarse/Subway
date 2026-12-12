@@ -167,20 +167,22 @@ static int guards(void) {
         ok = out[34] == 1 && out[0] == lg[k].act && dx < 0.05f && pr[6] == lg[k].lane && out[1] >= 200;
         printf("guard: lane phase, %-30s act %s x after one step %.2f (want %.2f) lane %.0f  %s\n", lg[k].n, what[out[0]], pr[2], lg[k].x, pr[6], ok ? "ok" : "FAILED"); if (!ok) bad++; } }
     /* board audit G: a ramp during a lane change (v 200, a change from lane 2 to lane 1 just begun, no press now; trains in lanes 0 and 2
-       from 30, the ramp in lane 1 rises onto its train at 80). Coming down onto the ramp from above (y 18) it holds the runner: the ramp's
+       from 30, the ramp in lane 1 rises onto its train at 80). Coming down onto the ramp from above its rails (y 26) it holds the runner: the ramp's
        collider is there whatever the lane state (StickToGround is what a lane change turns off, 0x1f4b08c). Under its surface as the axis
-       enters its width (y 10) the capsule meets its side: no support, dead under it (cause 32). Then f151071's other half: falling at x 10.4
+       enters its width (y 10) it crashed under it (cause 32); with the ramp's side rails modelled (planner.c RAILC) RightSide, from 20, stops
+       the change first (a side hit, cancelled) and the runner, back in lane 2, meets that lane's train (cause 1): this scene no longer reaches
+       the ramp's side, rails() 13. does. From y 18, over the surface but under the rails' top (23.5), it meets RightSide: a stumble or worse. Then f151071's other half: falling at x 10.4
        off the ramp's edge towards an open lane is not under the ramp (the sideways sweep plus 3 used to count: DK_RAMP) */
     { float sr[20] = {2, 0, 0, 18, 0, 1, 0, 0, 200, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (200.0f / 140.0f);
       float tb[3 * 8] = {-28.5f, -11.5f, 1.2f, 29.2f, 30, 400, 0, 0, 11.5f, 28.5f, 1.2f, 29.2f, 30, 400, 0, 0, -8.5f, 8.5f, 1.2f, 29.2f, 80, 400, 0, 0}, rp[4] = {1, 18, 80, 0};
       float so[20] = {2, 0, 0, 13.5f, -170, 1, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, To = 0.27f / (250.0f / 140.0f);
       float ob[8] = {-8.5f, 8.5f, 1.2f, 29.2f, 72, 400, 0, 0}, orp[4] = {1, -23.2f, 74.6f, 0};
       int k, ok;
-      for (k = 0; k < 2; k++) {
-        st = padN(sr, 20); st[3] = k ? 10 : 18; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.01f; st[27] = T; st[28] = 1; st[29] = 1;
+      for (k = 0; k < 3; k++) {
+        st = padN(sr, 20); st[3] = k == 1 ? 10 : k ? 18 : 26; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.01f; st[27] = T; st[28] = 1; st[29] = 1;
         plan(tb, 3, rp, 1, 0, 0, st, work);
-        ok = k ? out[1] < 10 && (out[46] & 32) : out[1] >= 200 && out[47] == 0;
-        printf("guard: lane change onto a ramp from the side, y %.0f: alive %d cause %d/%d  %s\n", st[3], out[1], out[44], out[46], ok ? "ok" : "FAILED"); if (!ok) bad++; }
+        ok = k == 1 ? out[1] < 10 : k ? out[1] < 10 || out[47] >= 1 : out[1] >= 200 && out[47] == 0;
+        printf("guard: lane change onto a ramp from the side, y %.0f: alive %d cause %d/%d stum %d  %s\n", st[3], out[1], out[44], out[46], out[47], ok ? "ok" : "FAILED"); if (!ok) bad++; }
       st = padN(so, 20); st[21] = 1.5f; st[22] = 40; st[52] = To; st[26] = 0.52f * To; st[27] = To; st[28] = 0; st[29] = 2;
       plan(ob, 1, orp, 1, 0, 0, st, work); ok = out[1] >= 200 && out[44] == 0;
       printf("guard: falling off a ramp's edge sideways at x 10.4: alive %d cause %d  %s\n", out[1], out[44], ok ? "ok" : "FAILED"); if (!ok) bad++; }
@@ -342,9 +344,9 @@ static int zigzags(void) {
     }
     return bad;
 }
-/* one case of the live run of 2026-12-11 (tests/replay_cases_live1.txt, the format of replay.c) by name: 1 read, else 0 */
-static int live1Case(const char *nm, float *st, float *bx, float *rp, float *cn, float *cin, int *nb, int *nr, int *nc, int *ncin) {
-    static float sraw[256]; FILE *fp = fopen("tests/replay_cases_live1.txt", "r"); char name[256]; int found = 0, logged, nst, cs, i; float x;
+/* one case of a corpus file (the format of replay.c) by name: 1 read, else 0 */
+static int corpusCase(const char *path, const char *nm, float *st, float *bx, float *rp, float *cn, float *cin, int *nb, int *nr, int *nc, int *ncin) {
+    static float sraw[256]; FILE *fp = fopen(path, "r"); char name[256]; int found = 0, logged, nst, cs, i; float x;
     if (!fp) return 0;
     while (fscanf(fp, "%255s", name) == 1) {
         if (name[0] == '#') { int ch; while ((ch = fgetc(fp)) != EOF && ch != '\n') ; continue; }
@@ -361,6 +363,8 @@ static int live1Case(const char *nm, float *st, float *bx, float *rp, float *cn,
     fclose(fp);
     return found == 1;
 }
+/* one case of the live run of 2026-12-11 (tests/replay_cases_live1.txt) */
+static int live1Case(const char *nm, float *st, float *bx, float *rp, float *cn, float *cin, int *nb, int *nr, int *nc, int *ncin) { return corpusCase("tests/replay_cases_live1.txt", nm, st, bx, rp, cn, cin, nb, nr, nc, ncin); }
 /* EntityHitThisMove (st[70], format 72): after a side or corner stumble the game ignores that entity's side and corner hits until the next
    accepted lane-change press (CheckSideImpact 0x1f4bd34, CheckFrontalImpact 0x1f4b73c; ChangeLane 0x1f494f0 clears it). Five snaps of the live run
    of 2026-12-11 (tests/replay_cases_live1.txt) were planned right after such a stumble with st[70] not yet logged: the runner still beside the
@@ -387,6 +391,186 @@ static int ehits(void) {
                a0, a1, geo && a0 < 200 && a1 >= 200 ? "ok" : "FAIL", EH[c].why);
         if (!(geo && a0 < 200 && a1 >= 200)) bad++;
     }
+    return bad;
+}
+/* a ramp's side rails and coming onto a ramp from the side (planner.c RAILC / RAMPLW; the run of 2026-12-11, tests/replay_cases_rails.txt):
+   f84690 a side hit on the own ramp's RightSide (stumble, the change cancelled, the runner stays on the ramp), f642371 its front end met head-on
+   going outwards (stumble, the change goes on) in the four phases of the step grid, f471451 out of the air onto the lead-in capsule's side
+   (stumble, set on the ramp). Planned with the live margins (st[55] 1, st[56] 1) */
+static float rlSt[ST_MAX], rlBx[1024 * 8], rlRp[64 * 4], rlCn[1024 * 16], rlCin[260]; static int rlNb, rlNr, rlNc, rlNcin;
+static int rlLoad(const char *nm) {
+    if (corpusCase("tests/replay_cases_rails.txt", nm, rlSt, rlBx, rlRp, rlCn, rlCin, &rlNb, &rlNr, &rlNc, &rlNcin) != 1) { printf("rail %s: case not read  FAIL\n", nm); return 0; }
+    rlSt[54] = 0; rlSt[55] = 1; rlSt[56] = 1; return 1; }
+static void rlPlan(void) { memset(work, 0, 2 << 20); if (rlNcin) memcpy(work + (1 << 20), rlCin, rlNcin * sizeof(float)); plan(rlBx, rlNb, rlRp, rlNr, rlCn, rlNc, rlSt, work); }
+/* the model's ramp surface with r1 of the span still ahead (planner.c, the ramps' precompute; capR 2, skin 0.2) */
+static float rampY(float r1) { float hh = 29.2f - 29.0f * (r1 - 24.0f) / 62.0f, hc = -23.5f + 9.9f + 17.7f / 34.5f * (97.8f - r1 - 9.9f) + (9.9f + 2.0f + 0.2f) * 1.12391f - 2.0f;
+    if (hc < hh) hh = hc;
+    if (hh > 29.4f) hh = 29.4f;
+    return hh < 0.2f ? 0.2f : hh; }
+static int rails(void) {
+    int bad = 0, ok, k, c, *out = (int *)work; float *pr = (float *)(out + 36); float *st;
+    static const char *side[2] = { "f84690_side_y9.2", "f84690_side_y9.2_far" }, *ph[4] = { "f642370_x6.6_norails", "f642369_x4.4_norails", "f642368_x2.2_norails", "f642367_x0_norails" };
+    /* 1. f84690: a stumble, the change cancelled at the rail's inner face less the radius (x 5.1, lane 1 again), still on the ramp's surface */
+    for (k = 0; k < 2; k++) { if (!rlLoad(side[k])) { bad++; continue; } rlPlan();
+        ok = out[1] >= 200 && out[47] == 1 && out[34] == 1 && pr[2] <= 5.2f && pr[6] == 1 && pr[3] == 0 && pr[0] > 12;
+        printf("rail %-22s side hit on RightSide: alive %d stum %d, a step on x %.2f lane %.0f air %.0f y %.2f  %s\n", side[k], out[1], out[47], pr[2], pr[6], pr[3], pr[0], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 2. f642371 in the four phases of the step grid: a stumble in each (it used to be clean, clean, cause 32, clean), the change goes on.
+       f642367 is the snap taken as the change begins (st[26] 0, the axis on the lane's centre): its first full step goes 6.6 sideways, past
+       RAMPLW, and the game still had the runner on the lead-in (f642370 x 6.6 y 5.1): on it a step on, not in the air (it was dropped off
+       it, y 1.17 air 1, and a turn-back then died) */
+    for (k = 0; k < 4; k++) { if (!rlLoad(ph[k])) { bad++; continue; } rlPlan();
+        ok = out[1] >= 200 && out[47] == 1 && (k || (out[34] == 1 && pr[6] == 2 && pr[2] > 12.3f)) && (k != 3 || (out[34] == 1 && pr[3] == 0 && pr[0] > 5));
+        printf("rail %-22s RightSide's front end, going out: alive %d stum %d cause %d/%d, a step on x %.2f lane %.0f y %.2f air %.0f  %s\n", ph[k], out[1], out[47], out[44], out[46], pr[2], pr[6], pr[0], pr[3], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 3. the root two frames after that hit (x 11, the axis inside the rail's strip, the stumble window open): no second stumble, whether
+       EntityHitThisMove names nothing (st[71] 1: a rail around the capsule as the step begins is no new contact) or something not in bx (7) */
+    for (k = 0; k < 2; k++) { int i; if (!rlLoad(ph[0])) { bad++; continue; }
+        for (i = 0; i < rlNb; i++) { rlBx[i * 8 + 4] -= 8.33f; rlBx[i * 8 + 5] -= 8.33f; } for (i = 0; i < rlNr; i++) { rlRp[i * 4 + 1] -= 8.33f; rlRp[i * 4 + 2] -= 8.33f; }
+        rlSt[26] = 0.0833f; rlSt[3] = 6; rlSt[37] = 2; rlSt[38] = 4.95f; rlSt[71] = k ? 7 : 1; rlPlan();
+        ok = out[1] >= 200 && out[47] == 0;
+        printf("rail root after the head-on hit, st[71] %.0f: alive %d stum %d cause %d/%d  %s\n", rlSt[71], out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 4. the root right after the side hit, the window open, the rail's front level with the capsule (f84690 0.2 on: z - 2.2, y 10.5) and the
+       change not yet turned back in the snap: with EntityHitThisMove set on something not in bx (st[71] 7) that rail is the entity already
+       hit, no second stumble; with it clear (3) the side hit is still to come and is charged */
+    { int a[2], s[2], act[2];
+      for (k = 0; k < 2; k++) { int i; if (!rlLoad(side[0])) { bad++; a[k] = s[k] = act[k] = -1; continue; }
+        for (i = 0; i < rlNb; i++) { rlBx[i * 8 + 4] -= 2.2f; rlBx[i * 8 + 5] -= 2.2f; } for (i = 0; i < rlNr; i++) { rlRp[i * 4 + 1] -= 2.2f; rlRp[i * 4 + 2] -= 2.2f; }
+        rlSt[3] = 10.5f; rlSt[37] = 2; rlSt[38] = 4.9f; rlSt[71] = k ? 3 : 7; rlPlan(); a[k] = out[1]; s[k] = out[47]; act[k] = out[0]; }
+      ok = a[0] >= 200 && s[0] == 0 && (a[1] < 200 || act[1] != 0 || s[1] > 0);
+      printf("rail root after the side hit: st[71] 7 alive %d stum %d act %c, st[71] 3 alive %d stum %d act %c  %s\n", a[0], s[0], AN[act[0] < 0 ? 0 : act[0]], a[1], s[1], AN[act[1] < 0 ? 0 : act[1]], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 5. running up the own ramp between its rails: clean; 7. leaving it sideways with the feet over the rails (a wall ahead): clean */
+    for (k = 0; k < 2; k++) { const char *nm = k ? "G_wall90" : "own_ramp_run"; if (!rlLoad(nm)) { bad++; continue; } rlPlan();
+        ok = out[1] >= 200 && out[47] == 0;
+        printf("rail %-22s alive %d stum %d  %s\n", nm, out[1], out[47], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 6. f471451, real snaps: the frame before the stumble the plan was clean (the game stumbled), at it the plan died (cause 32; the game set
+       the runner on the ramp). No press (st[11] 0), as the game had none (drift '.' at f471451, f471452): the path the game took, out of the air
+       onto the lead-in's side short by 3.5 where the axis crosses (surface 9.8 there, 13.2 / 15.07 at the step's end), lifted onto the ramp with
+       a stumble; on the ramp, not in the air, after the first step */
+    for (k = 0; k < 2; k++) { const char *nm = k ? "surprise.f471451.now" : "surprise.f471451.prev"; if (!rlLoad(nm)) { bad++; continue; } rlSt[11] = 0; rlPlan();
+        ok = out[1] >= 200 && out[47] == 1 && out[34] == 1 && pr[3] == 0;
+        printf("rail %-22s no press: alive %d stum %d cause %d/%d, a step on y %.2f air %.0f  %s\n", nm, out[1], out[47], out[44], out[46], pr[0], pr[3], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+    /* 8. no false death along the rails: on the own ramp (lane 1, v 250, on the ground, r1 of its span ahead), a change to lane 2 just begun and
+       no press possible now. The capsule's edge reaches RightSide's inner face (x 5.1) 0.74 of a step on: under the rails' top less 0.4 radius
+       (22.7) a stumble, over it clean, alive either way */
+    { float s0[20] = {2, 0, 0, 3.7f, 0, 0, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (250.0f / 140.0f), r1; int n = 0, nok = 0;
+      for (r1 = 64; r1 >= 20; r1 -= 4) { float rp[4] = {1, 0, 0, 0}, yc = rampY(r1 - (5.1f - 0.2f) / (20.0f / T * 0.05f) * 12.5f); int want = yc < 22.7f;
+        rp[1] = r1 - 97.8f; rp[2] = r1;
+        st = padN(s0, 20); st[3] = rampY(r1); st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.01f * T; st[27] = T; st[28] = 0; st[29] = 2; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+        plan(0, 0, rp, 1, 0, 0, st, work); ok = out[1] >= 200 && out[47] == want; n++; nok += ok;
+        printf("rail sweep: own ramp, %2.0f of it ahead, y %.1f (%.1f at the rail): alive %d stum %d (want %d) cause %d/%d  %s\n", r1, st[3], yc, out[1], out[47], want, out[44], out[46], ok ? "ok" : "FAIL"); }
+      if (nok != n) bad += n - nok;
+      /* 9. leaving the ramp sideways in the air: over the rails clean (40, 30, 26), through them (20) a stumble */
+      { float rc[4] = {1, -40.0f, 57.8f, 0}, ys[4] = {40, 30, 26, 20};
+        for (k = 0; k < 4; k++) { st = padN(s0, 20); st[3] = ys[k]; st[4] = 60; st[5] = 1; st[21] = 1.5f; st[52] = T; st[26] = 0.1f * T; st[27] = T; st[28] = 0; st[29] = 2; memset(work, 0, 2 << 20);
+          plan(0, 0, rc, 1, 0, 0, st, work); ok = k < 3 ? out[1] >= 200 && out[47] == 0 : out[47] >= 1;
+          printf("rail off the ramp sideways in the air, y %.0f: alive %d stum %d cause %d/%d  %s\n", ys[k], out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; } }
+      /* 10. from the ground onto the very start of the next lane's lead-in (2 into its span, the surface still at the ground): no hit (RAMPSD) */
+      { float rg[4] = {1, -2.0f, 95.8f, 0};
+        for (c = 0; c < 2; c++) { st = padN(s0, 20); st[3] = 0.2f; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = (c ? 0.3f : 0.01f) * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; memset(work, 0, 2 << 20);
+          plan(0, 0, rg, 1, 0, 0, st, work); ok = out[1] >= 200 && out[47] == 0;
+          printf("rail from the ground onto the start of the next lane's ramp (phase %.2f): alive %d stum %d cause %d/%d  %s\n", c ? 0.3 : 0.01, out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; } }
+      /* 11. two ramps in neighbouring lanes, the other one 30 earlier, so that their rails stand side by side in z (a pattern of about one snap
+         in five of the corpora): a change from the own ramp (lane 1, on its surface; 0.15 of it done, no press now: both rails within the first step) towards the other meets the own rail first, one side hit
+         with the change cancelled, as f84690; the other ramp's rail stands behind it (x 9.7..12.9 against 7.1..10.3) and is not met. Charging
+         both made two stumbles of it: cause 128 */
+      /* fw: a wall far past the horizon, so that the plan runs its whole length past the ramps' ends (the replay scenes carry one) */
+      { const float fw[8] = {-40, 40, -0.4f, 200, 3000, 3010, 0, 0};
+      for (c = 0; c < 2; c++) for (r1 = 64; r1 >= 56; r1 -= 4) { int tl = c ? 0 : 2; float rp2[8] = {1, r1 - 97.8f, r1, 0, (float)tl, r1 - 30 - 97.8f, r1 - 30, 0};
+        st = padN(s0, 20); st[0] = tl; st[3] = rampY(r1); st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.15f * T; st[27] = T; st[28] = 0; st[29] = tl; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+        plan(fw, 1, rp2, 2, 0, 0, st, work); ok = out[1] >= 200 && out[47] == 1;
+        printf("rail two ramps side by side, from lane 1 to %d, %2.0f of the own one ahead, y %.1f: alive %d stum %d cause %d/%d  %s\n", tl, r1, st[3], out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+      /* 12. falling sideways onto a ramp's rail (lane 1 to 0, a third of it done, no press now, vy -60, the lane-0 ramp at its top beside the
+         runner, rails z -20..40): the feet go under the top less 0.4 radius in the first step while the capsule is over the rail's strip, a
+         contact whatever the height they reached its side at. It was skipped when they were over the top right then and the rail, around the
+         capsule in the next step, was no new contact: from 24 the runner fell through it to die under the ramp (cause 32), from 25 and 26 it
+         passed clean. A stumble (onto the rail's top, then the side of the ramp's body: the change cancelled). The passive run with the change
+         just begun (scene_air_over_rail, every step without a press) gave from y 27 cause 32 where 26 stumbled; it stumbles now from 24 to 29 */
+      { float rc[4] = {0, -57.8f, 40, 0};
+        for (k = 24; k <= 26; k++) { st = padN(s0, 20); st[0] = 0; st[3] = (float)k; st[4] = -60; st[5] = 1; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.33f * T; st[27] = T; st[28] = 0; st[29] = 0; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+          plan(fw, 1, rc, 1, 0, 0, st, work); ok = out[1] >= 200 && out[47] == 1;
+          printf("rail falling sideways onto RightSide, y %d: alive %d stum %d cause %d/%d  %s\n", k, out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; } }
+      /* 13. into a ramp's side under its surface on the ground (a change from lane 2 to lane 1 half done, no press now; the lane-1 ramp's
+         lead-in capsule beside the runner, its rails not yet): the axis crosses into RAMPLW in the first step with the surface there at 8.1,
+         short by more than 4: no support (the crossing check), and the check under a ramp finds the crash at the step's end (cause 32; board
+         audit G, f151071). Without either the runner runs on through it. On the ground the lift is out of reach here (short by 6.68 against
+         LowerImpactHeight 6.48 of the collider) and not taken at all (15.); out of the air short by up to that it is the lift of f471451 (6.) */
+      { float rq[4] = {1, -23.0f, 74.8f, 0};
+        st = padN(s0, 20); st[0] = 2; st[3] = 0.2f; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.5f * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+        plan(fw, 1, rq, 1, 0, 0, st, work); ok = out[1] < 1 && (out[46] & 32);
+        printf("rail into the lead-in's side under its surface on the ground: alive %d stum %d cause %d/%d  %s\n", out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; }
+      /* 14. into the side of a ramp's body over its rails' top (kind 4, planner.c RAMPTE): from lane 2 towards the ramp's lane 1 in the air at
+         y 25 / 26 (a change just begun, no press now), the ramp's end 28..40 ahead: the feet pass over RightSide (23.5) and meet the body's side
+         at x 8.5 under its surface (29.4), a side impact in the game (|normal.x| > 0.5, as Top's side in the near dumps). Unchecked, the runner ran
+         through the body clean (the check under a ramp keeps to RAMPHW there and the crossing check reads the surface at the step's end, gone
+         where the ramp ends inside the step); before the rails it was cause 32. The change 0.4 done (x 12), so that the edge reaches the face in
+         the first step, before any turn-back. Over 13 (cD at 250) before Top's end a cancel, back to lane 2 at x 10.5; nearer, the back zone: a
+         stumble only, the change goes on (x 5.4, lane 1), not set on the body's top (it was 29.4, landed through its side) */
+      { int x;
+        for (x = 66; x <= 86; x += 4) for (c = 25; c <= 26; c++) { float rb[4] = {1, 0, 0, 0}; int back = x >= 78; rb[1] = -(float)x; rb[2] = 97.8f - x;
+          st = padN(s0, 20); st[0] = 2; st[3] = (float)c; st[4] = 0; st[5] = 1; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.4f * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+          plan(fw, 1, rb, 1, 0, 0, st, work); ok = out[1] >= 200 && out[47] == 1 && out[34] == 1 && (back ? pr[6] == 1 && pr[3] == 1 : pr[6] == 2 && pr[2] > 10.4f);
+          printf("rail into the body's side over the rails, its end %4.1f ahead, y %d: alive %d stum %d cause %d/%d, a step on x %.2f lane %.0f y %.2f air %.0f (%s)  %s\n", 97.8f - x, c, out[1], out[47], out[44], out[46], pr[2], pr[6], pr[0], pr[3], back ? "back zone" : "cancel", ok ? "ok" : "FAIL"); if (!ok) bad++; } } } }
+    /* 15. the check under a ramp in a lane with no ramp (rw -1000) is the fall through the world, out to RAMPHW + the radius: with RAMPLW
+       there a runner left between two lanes by a change turned back every step fell on alive (y -1031 and lower), and such plans won the
+       beam (real snaps of the run of 2026-12-11: L / R on every step from 3.1..3.9 s on). No run of 4 or more alternating L / R presses on
+       consecutive steps */
+    { static const char *vd[3] = { "stumplan.f664377", "stumplan.f664383", "stumplan.f875475" };
+      for (k = 0; k < 3; k++) { int i, run = 1, mx = 0; if (!rlLoad(vd[k])) { bad++; continue; } rlPlan();
+        for (i = 0; i < out[3]; i++) { int a = out[6 + i * 2], alt = i > 0 && out[5 + i * 2] == out[3 + i * 2] + 1 && (a == 1 || a == 2) && out[4 + i * 2] == 3 - a;
+            run = alt ? run + 1 : (a == 1 || a == 2); if (run > mx) mx = run; }
+        ok = mx < 4;
+        printf("rail %-22s between two lanes, no ramp: act %c alive %d, longest L/R zigzag %d  %s  plan:", vd[k], AN[out[0]], out[1], mx, ok ? "ok" : "FAIL");
+        for (i = 0; i < out[3] && i < 16; i++) printf(" %c@%.2f", AN[out[6 + i * 2]], out[5 + i * 2] * 0.05);
+        printf("\n"); if (!ok) bad++; } }
+    /* 16. no lift from the ground (planner.c, the crossing check: the lift of f471451 is out of the air only, one observation): surprise.f13893
+       of the live run (tests/replay_cases_live1.txt), a change from the ground into the next lane's lead-in under its surface, stays dead as
+       logged and with the live margins (taken from the ground it lived with a stumble, BETTER in replay, which the game never showed: the bot
+       did not press there and died on Train_Static_3) */
+    { static const char *gl[2] = { "surprise.f13893.now", "surprise.f13893.prev" };
+      for (k = 0; k < 4; k++) { if (live1Case(gl[k & 1], rlSt, rlBx, rlRp, rlCn, rlCin, &rlNb, &rlNr, &rlNc, &rlNcin) != 1) { printf("rail %s: case not read  FAIL\n", gl[k & 1]); bad++; continue; }
+        rlSt[54] = 0; if (k >= 2) { rlSt[55] = 1; rlSt[56] = 1; } rlPlan(); ok = out[1] < 200;
+        printf("rail %-22s %-6s no lift from the ground: alive %d stum %d cause %d/%d  %s\n", gl[k & 1], k >= 2 ? "live" : "logged", out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; } }
+    /* 17. into the lead-in's side under its surface on the ground as its rails' front comes up (13. a step later): a change from lane 2 to
+       lane 1 0.4..0.6 done, no press now, the rails' front 5..14 ahead. Each dies in the first step, cause 32 (where the front arrives with the
+       capsule over RightSide's strip moving inwards it is the rail's front, PROVISIONAL; else the check under the ramp). Any rail contact used
+       to turn that check off until the next press (eh): the front corner met by a capsule already within the rail's inner face, moving away
+       from it, left the runner at y 0.2 inside the ramp, alive (0.4: 14 ahead, 0.5: 10, 11, 0.6: 6, 7; dz 29/30 against
+       28/31); only a back-zone hit into the ramp from outside does (planner.c EHSLIDE). And the lead-in's side under RAILT is behind the rail,
+       not the body's face over it (kind 4, h4 > RAILT): taken as that, 0.4 at 5..14 ahead cancelled at 10.5 alive */
+    { float s0[20] = {2, 0, 0, 3.7f, 0, 0, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (250.0f / 140.0f), p; int d, n = 0, nok = 0; const float fw[8] = {-40, 40, -0.4f, 200, 3000, 3010, 0, 0};
+      for (p = 0.4f; p < 0.65f; p += 0.1f) for (d = 5; d <= 14; d++) { float rq[4] = {1, 0, 0, 0}; rq[1] = d - 37.9f; rq[2] = d + 59.9f;
+        st = padN(s0, 20); st[0] = 2; st[3] = 0.2f; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = p * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+        plan(fw, 1, rq, 1, 0, 0, st, work); ok = out[1] < 1 && (out[46] & 32); n++; nok += ok;
+        if (!ok) printf("rail into the lead-in's side as the rails' front comes up, %.1f done, the front %d ahead: alive %d stum %d cause %d/%d  FAIL\n", p, d, out[1], out[47], out[44], out[46]); }
+      printf("rail into the lead-in's side as the rails' front comes up (0.4..0.6 done, the front 5..14 ahead): %d of %d die in the first step, cause 32  %s\n", nok, n, nok == n ? "ok" : "FAIL");
+      if (nok != n) bad += n - nok; }
+    /* 18. the gates of kind 4 (the body's side over the rails' top), test 14's scene: (a) the feet over the body's surface (y 31..35, 29.4 there)
+       land on its top, no hit (hitKind's round-bottom rule; without the gate a side stumble and, 24..32 before the end, a cancel back to lane 2);
+       (b) the contact past Top's end (the end 1..4 ahead, the feet over the rails): nothing there to hit (without RAMPTE a stumble);
+       (c) from further out (0.3 done, x 14) at y 18..22, under the rails' top: the capsule stops at the rail's outer face first, cancelled back
+       to x 12.3, not at the body's face behind it (10.5; without the earliest-contact rule the body took the hit) */
+    { float s0[20] = {2, 0, 0, 3.7f, 0, 0, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (250.0f / 140.0f); int x, n = 0, nok = 0; const float fw[8] = {-40, 40, -0.4f, 200, 3000, 3010, 0, 0};
+      for (k = 0; k < 3; k++) for (x = 0; x < 6; x++) for (c = 0; c < 3; c++) { float rb[4] = {1, 0, 0, 0}, end, y, p; const char *what;
+        if (k == 0) { end = 31.8f - 4 * x; y = 31.0f + 2 * c; p = 0.4f; what = "feet over the body's surface: lands"; }
+        else if (k == 1) { if (x >= 4 || c >= 2) continue; end = 0.8f + x; y = 25.0f + c; p = 0.4f; what = "past Top's end: no hit"; }
+        else { end = 36.8f - 4 * x; y = 18.0f + 2 * c; p = 0.3f; what = "the rail before the body: cancelled at the rail"; }
+        rb[1] = end - 97.8f; rb[2] = end;
+        st = padN(s0, 20); st[0] = 2; st[3] = y; st[4] = 0; st[5] = 1; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = p * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; st[55] = 1; st[56] = 1; memset(work, 0, 2 << 20);
+        plan(fw, 1, rb, 1, 0, 0, st, work);
+        ok = out[1] >= 200 && out[34] == 1 && (k < 2 ? out[47] == 0 && pr[6] == 1 : out[47] == 1 && pr[6] == 2 && pr[2] > 12.2f); n++; nok += ok;
+        printf("rail kind-4 gate, %s: end %4.1f ahead, y %.0f: alive %d stum %d cause %d/%d, a step on x %.2f lane %.0f y %.2f air %.0f  %s\n", what, end, y, out[1], out[47], out[44], out[46], pr[2], pr[6], pr[0], pr[3], ok ? "ok" : "FAIL"); }
+      if (nok != n) bad += n - nok; }
+    /* 19. the root right after a back-zone side hit on RightSide from outside, on the ground: x 12.3 (the rail's outer face + the radius), the
+       change into the ramp's lane going on, the stumble window open (st[37] 2, st[38] 4.9), the end 20..52 ahead (the surface over the axis
+       10..23). With the game's EntityHitThisMove on no box (st[71] & 4) the rail is taken as hit with EHSLIDE (planner.c, the root's eh): the
+       capsule held at the face, the check under the ramp off as after that hit inside a plan: alive, no second stumble (without EHSLIDE at the
+       root cause 32). With no hit read (st[71] 3) the rail is a new side hit in the open window: cause 128 */
+    { float s0[20] = {2, 0, 0, 3.7f, 0, 0, 0, 0, 250, 200, 89.44f, 0, 0.05f, 90, 0, 0, 99}, T = 0.27f / (250.0f / 140.0f); int e, f; const float fw[8] = {-40, 40, -0.4f, 200, 3000, 3010, 0, 0};
+      for (e = 20; e <= 52; e += 16) for (f = 0; f < 2; f++) { float rb[4] = {1, 0, 0, 0}; rb[1] = e - 97.8f; rb[2] = (float)e;
+        st = padN(s0, 20); st[0] = 2; st[3] = 0.2f; st[21] = 1.5f; st[22] = 0; st[52] = T; st[26] = 0.385f * T; st[27] = T; st[28] = 1; st[29] = 1; st[11] = 0; st[55] = 1; st[56] = 1;
+        st[37] = 2; st[38] = 4.9f; st[71] = f ? 7 : 3; memset(work, 0, 2 << 20);
+        plan(fw, 1, rb, 1, 0, 0, st, work); ok = f ? out[1] >= 200 && out[47] == 0 : out[1] < 1 && (out[46] & 128);
+        printf("rail root after a back-zone side hit on the ground, the end %d ahead, st[71] %d: alive %d stum %d cause %d/%d  %s\n", e, f ? 7 : 3, out[1], out[47], out[44], out[46], ok ? "ok" : "FAIL"); if (!ok) bad++; } }
+    memset(work, 0, 2 << 20);
     return bad;
 }
 /* roof-end forks (report R7): of two paths to the same state the dedup keeps the fork-clear one (planner.c, the merge). forkplan.f9650 lost its
@@ -494,6 +678,7 @@ int main() {
     { int bad = boardCalls(); if (bad) { printf("%d board call scenario(s) FAILED\n", bad); return 1; } }
     { int bad = zigzags(); if (bad) { printf("%d zigzag scenario(s) FAILED\n", bad); return 1; } }
     { int bad = ehits(); if (bad) { printf("%d EntityHitThisMove scenario(s) FAILED\n", bad); return 1; } }
+    { int bad = rails(); if (bad) { printf("%d ramp rail scenario(s) FAILED\n", bad); return 1; } }
     { int bad = forks(); if (bad) { printf("%d roof-end fork scenario(s) FAILED\n", bad); return 1; } }
 #ifdef PLANNER_CHECK
     { extern int planner_check_fail; if (planner_check_fail) { printf("PLANNER_CHECK: %d moves the prefilter would refuse reached the hash FAILED\n", planner_check_fail); return 1; } printf("prefilter in step with the filters: ok\n"); }

@@ -1,0 +1,14 @@
+f84690_side_y9.2             act=. alive=200 logged=-1  score=4.8 cause=0/0 stum=1 plan:
+f84690_side_y9.2_far         act=. alive=200 logged=-1  score=4.8 cause=0/0 stum=1 plan:
+own_ramp_run                 act=. alive=200 logged=-1  score=104.8 cause=0/0 stum=0 plan:
+f642370_x6.6_norails         act=. alive=200 logged=-1  score=1.8 cause=0/0 stum=1 plan:
+f642369_x4.4_norails         act=. alive=200 logged=-1  score=1.8 cause=0/0 stum=1 plan: L@0.25
+f642368_x2.2_norails         act=. alive=200 logged=-1  score=1.8 cause=0/0 stum=1 plan:
+f642367_x0_norails           act=. alive=200 logged=-1  score=4.2 cause=0/0 stum=1 plan: L@0.05
+surprise.f471451.now         act=. alive=200 logged=0   score=-16.4 cause=0/0 stum=1 plan: R@0.65 U@1.00 U@2.55 R@4.00 D@5.45 L@6.00 D@6.20
+surprise.f471451.prev        act=. alive=200 logged=200 score=-16.2 cause=0/0 stum=1 plan: U@0.05 R@0.25 U@1.20 U@2.55 R@4.10 D@5.50 L@6.00 D@6.20
+G_wall90                     act=. alive=200 logged=-1  score=22.6 cause=0/0 stum=0 plan: R@0.10
+stumplan.f664377             act=. alive=200 logged=200 score=287.1 cause=0/0 stum=0 plan: U@0.25 R@0.30 U@1.15 D@1.50 L@1.60 L@2.35 R@3.00 L@3.80 U@4.00 D@4.35 R@4.75 U@4.95
+stumplan.f664383             act=. alive=200 logged=200 score=288.3 cause=0/0 stum=0 plan: U@0.15 R@0.20 U@1.05 D@1.40 L@1.50 L@2.25 R@2.90 L@3.70 U@3.90 D@4.25 R@4.65 U@4.85
+stumplan.f875475             act=L alive=200 logged=200 score=259.2 cause=0/0 stum=0 plan: L@0.00 U@0.30 L@0.50 U@1.45 R@1.70 U@2.70 L@2.80 R@3.10 D@3.35 R@3.45 L@4.20 R@4.80
+# cases 13  dies 0 (under 10 steps: 0)  logged 5, ok/dies differs from the log in 1

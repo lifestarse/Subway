@@ -432,7 +432,8 @@ int sn_sense(SnState *S, double pz, double range, int frame, int forceFar, void 
         S->boxGo0[nb] = g0; S->boxGoN[nb] = goN - g0;
         nb++; if (p.z0 > maxAhead) maxAhead = p.z0;
     }
-    /* ramps: parts merged into a span per lane (gap 5), at most maxR */
+    /* ramps: parts merged into a span per lane (gap 5), at most maxR. The span's z1 is the end of the ramp's side rails (LeftSide / RightSide,
+       the last 60 of it): the planner builds the rails as [z1 - 60, z1] (planner.c RAILLEN), so a ramp's span must not be split */
     for (int k = 0; k < S->nrp; k++) S->idx[k] = k;
     sort_idx(S, S->nrp, 0);
     int open[4] = {-1, -1, -1, -1};

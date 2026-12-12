@@ -373,7 +373,7 @@ static void t_sort(void) {
         CHECK(ok, "platform sort stable, n %d", n);
     }
 }
-/* platforms end to end, ramps with rails, two ramps 22 apart; bxGo of a merged platform; names: "/" in a part, layers */
+/* platforms end to end, ramps with rails, two ramps 22 apart, a ramp of the game's real parts; bxGo of a merged platform; names: "/" in a part, layers */
 static void t_merge(void) {
     w_reset(64);
     int A = w_obj(-1, 0, BIG, 21, "Chunk_P", "Roof", -20, 5, 140, 10, 5, 40);      /* z 100..180, y 0..10 */
@@ -388,6 +388,14 @@ static void t_merge(void) {
     w_obj(-1, 0, BIG, 10, "Chunk_R", "RAMP_B", 20, 6, 267, 9, 6, 15);              /* 252..282: 22 after */
     w_obj(-1, 0, BIG, 10, "Seg/A", "Ramp", -10, 6, 315, 0.5f, 6, 15);              /* x0 + x1 = -20: Math.round(-0.5) = -0, lane 0 */
     w_obj(-1, 0, BIG, 10, "Seg", "A/Ramp", -10, 6, 340, 0.5f, 6, 5);               /* the same n, another name record */
+    /* a ramp with the game's part names and sizes (stumble at f84690), lane -1, 450..547.8. The span's z1 is the end of the side rails:
+       the planner builds the rails as [z1 - 60, z1] (planner.c RAILLEN), so the span must not be split */
+    const float rz = 450; int R[5];
+    R[0] = w_obj(-1, 0, BIG, 10, "Rigidbody", "Capsule", -20, -4.75f, rz + 27.15f, 9.9f, 18.75f, 27.15f);   /* the lead-in: 0..54.3 */
+    R[1] = w_obj(-1, 0, BIG, 10, "Rigidbody", "RampCollider", -20, 11.3f, rz + 59.95f, 8.5f, 18, 23.25f);   /* 36.7..83.2 */
+    R[2] = w_obj(-1, 0, BIG, 10, "Rigidbody", "Top", -20, 15.2f, rz + 83.8f, 8.5f, 14, 9);                  /* 74.8..92.8 */
+    R[3] = w_obj(-1, 0, BIG, 10, "Rigidbody", "LeftSide", -28.7f, 9.5f, rz + 67.8f, 1.6f, 14, 30);          /* 37.8..97.8 */
+    R[4] = w_obj(-1, 0, BIG, 10, "Rigidbody", "RightSide", -11.3f, 9.5f, rz + 67.8f, 1.6f, 14, 30);
     w_finalize(); world_at(0);
     SnState *S = st_new(64, 8, 40);
     SnSenseOut o; int nb = sn_sense(S, 0, 1500, 1, 0, &o);
@@ -397,11 +405,17 @@ static void t_merge(void) {
     int kA = sn_box_of_go(S, &G.inc[A].go), kB = sn_box_of_go(S, &G.inc[B].go), kC = sn_box_of_go(S, &G.inc[C].go), kD = sn_box_of_go(S, &G.inc[D].go), kE = sn_box_of_go(S, &G.inc[E].go);
     CHECK(kB >= 0 && kB == kC && kA != kB && kD != kB && kE != kA && kE >= 0, "bxGo: B and C share a box (%d %d %d %d %d)", kA, kB, kC, kD, kE);
     CHECK(sn_box_of_go(S, (void *)8) == -1 && sn_box_of_go(S, 0) == -1, "bxGo of an unknown go");
-    CHECK(o.nr == 4, "ramp spans %d (want 4)", o.nr);
+    for (int k = 0; k < 5; k++) CHECK(sn_box_of_go(S, &G.inc[R[k]].go) == -1, "ramp part %s made a box", G.inc[R[k]].name);
+    CHECK(o.nr == 5, "ramp spans %d (want 5)", o.nr);
     float want[4][3] = { {1, 98, 132}, {2, 200, 230}, {2, 252, 282}, {1, 300, 345} };
     for (int k = 0; k < 4 && k < o.nr; k++) CHECK(rpM[4 * k] == want[k][0] && rpM[4 * k + 1] == want[k][1] && rpM[4 * k + 2] == want[k][2],
         "span %d: %g %g %g", k, rpM[4 * k], rpM[4 * k + 1], rpM[4 * k + 2]);
-    CHECK(S->nameN == 9 || S->nameN == 8, "name records %d", S->nameN);
+    const float *rr = rpM + 4 * 4; const FInc *cap = &G.inc[R[0]];
+    for (int k = 3; k < 5; k++) { const FInc *sd = &G.inc[R[k]];
+        CHECK(rr[0] == 0 && fabsf(rr[1] - (cap->c[2] - cap->h[2])) < 1e-3f && fabsf(rr[2] - (sd->c[2] + sd->h[2])) < 1e-3f,
+            "real ramp: span %g %g %g, want lane 0, Capsule z0 .. %s z1", rr[0], rr[1], rr[2], sd->name); }
+    CHECK(fabsf(rr[2] - rr[1] - 97.8f) < 1e-3f, "real ramp: length %g (want 97.8)", rr[2] - rr[1]);
+    CHECK(S->nameN == 14 || S->nameN == 13, "name records %d", S->nameN);
     int same = 0; for (int k = 0; k < jsN; k++) if (!strcmp(jsName[k], "Seg/A/Ramp")) same++;
     CHECK(same == 1 && nameCbN == S->nameN, "\"Seg/A\" + \"Ramp\" and \"Seg\" + \"A/Ramp\": two name records (%d), one JS name", S->nameN);
     CHECK(o.maxAhead == 345, "maxAhead %g", o.maxAhead);

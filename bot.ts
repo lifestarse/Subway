@@ -259,7 +259,8 @@ Il2Cpp.perform(() => {
                 bxF[o] = p.x0; bxF[o + 1] = p.x1; bxF[o + 2] = p.y0; bxF[o + 3] = p.y1; bxF[o + 4] = p.z0; bxF[o + 5] = p.z1; bxF[o + 6] = 0; bxF[o + 7] = 0; bxGo[nb] = p.go;
                 nb++; if (p.z0 > maxAhead) maxAhead = p.z0;
             }
-            // ramps: the parts of one ramp (slope, side rails) merged into a span per lane
+            // ramps: the parts of one ramp (slope, side rails) merged into a span per lane. The span's z1 is the end of its side rails (LeftSide /
+            // RightSide, the last 60 of it): the planner builds the rails as [z1 - 60, z1] (planner.c RAILLEN), so a ramp's span must not be split
             rampParts.sort((a, b) => a.z0 - b.z0);
             const open: any = {}, spans: { l: number, z0: number, z1: number }[] = [];
             for (const e of rampParts) {

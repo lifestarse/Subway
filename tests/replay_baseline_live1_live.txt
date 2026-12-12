@@ -73,7 +73,7 @@ stumplan.f19828              act=. alive=200 logged=200 score=42.5 cause=0/0 stu
 stumplan.f19830              act=. alive=200 logged=200 score=45.3 cause=0/0 stum=1 plan: R@0.05 L@0.50 L@1.00 R@1.25 L@2.15 U@2.35 D@2.70 R@3.10 D@3.30 R@4.05 D@4.35 L@4.90
 surprise.f19839.now          act=. alive=0   logged=0   score=0.0 cause=128/128 stum=0 plan:
 surprise.f19839.prev         act=. alive=200 logged=200 score=26.5 cause=0/0 stum=1 plan: L@0.35 L@2.00 U@2.20 R@2.95 D@3.15 R@3.95 D@4.25 L@4.75 D@5.20 L@5.75 R@7.15 L@8.05
-forkplan.f20793              act=. alive=200 logged=200 score=212.2 cause=0/0 stum=0 plan: U@0.25 D@0.60 R@0.70 L@1.45 R@2.05 U@2.95 L@3.45 D@3.90 D@4.75 L@5.50 D@6.05 R@6.60
+forkplan.f20793              act=. alive=200 logged=200 score=107.5 cause=0/0 stum=0 plan: D@0.50 R@0.65 L@1.45 R@2.05 U@2.95 L@3.45 D@3.90
 forkplan.f21681              act=D alive=200 logged=200 score=164.2 cause=0/0 stum=0 plan: D@0.00 R@0.05 U@0.45 R@1.50 U@1.95 D@2.60 D@3.20 U@3.65 L@4.50
 forkplan.f21684              act=R alive=200 logged=200 score=164.8 cause=0/0 stum=0 plan: R@0.00 U@0.40 R@1.45 U@1.90 D@2.55 D@3.15 U@3.60 L@4.45
 forkplan.f21687              act=. alive=200 logged=200 score=165.5 cause=0/0 stum=0 plan: U@0.35 R@1.40 U@1.85 D@2.50 D@3.10 U@3.55 L@4.40
