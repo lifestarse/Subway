@@ -1061,7 +1061,9 @@ Il2Cpp.perform(() => {
             // the same goes for a run on the station / tunnel roof (y 92, where the pogo stick drops us): the planner knows no floor there
             // falling back down from a pogo stick is planned like any other fall: the landing lane has to be chosen up there
             // (steering started at y 70, the fall was too fast by then: landed in a lane closed in by trains, died)
-            if (state === "Flying" || (py > 70 && state !== "Falling")) {
+            // ...and so is the dive such a plan begins with: taken for a flight, it lost the rest of its plan down to y 70 (f7356 of the run of 2026-12-12:
+            // D, then R 0.05 s later; the R was never pressed, the next plan came 21 frames on at vy -317 with no way out, and a train took the board)
+            if (state === "Flying" || (py > 70 && state !== "Falling" && state !== "Diving")) {
                 planF = -9; dtSP = 0; fb.path = "fly";   // no plan up here: the dt check (D1) would count the whole flight against the last plan
                 // LaneStateInfo (+0x108 IsChangingLane, +0x10c elapsed, +0x110 duration, +0x11c TargetLane, +0x120 SourceLanePosition in lanes) and, in a
                 // flight, RunStateInfo.LastFlightMode (+0xf4: 1 jetpack, 2 headstart) and LandingPoint (+0xfc: _startZ + _flightDistance, where
