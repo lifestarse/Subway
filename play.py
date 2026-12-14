@@ -10,7 +10,16 @@ once = "--once" in sys.argv
 D = "/root/subway-bot/"
 def su(cmd):
     subprocess.run(["nsenter", "-t", "1", "-m", "--", "/debug_ramdisk/su", "-c", cmd + " </dev/null >/dev/null 2>&1"], timeout=20)
-def tap(x, y): su("input tap %d %d" % (x, y))
+def focus():
+    r = subprocess.run(["nsenter", "-t", "1", "-m", "--", "/debug_ramdisk/su", "-c", "dumpsys window </dev/null 2>/dev/null | grep mCurrentFocus"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    return r.stdout
+def tap(x, y):
+    """Blind menu tap, only with the game on screen: in a Google Play window the same spot can be the buy button."""
+    w = focus()
+    if "com.android.vending" in w or "Billing" in w:
+        print("Google Play window open: closing it, no tap", flush=True); su("input keyevent 4")
+    elif "com.kiloo.subwaysurf" in w: su("input tap %d %d" % (x, y))
 dev = frida.get_device_manager().add_remote_device("127.0.0.1:27042")
 pid = next(p.pid for p in dev.enumerate_processes() if "subway" in p.name.lower())
 s = dev.attach(pid)
